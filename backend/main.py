@@ -182,6 +182,7 @@ async def enforce_rate_limit(
     cutoff = now - RATE_LIMIT_WINDOW_SECONDS
 
     with _rate_limit_lock:
+        _prune_buckets(_rate_limit_buckets, cutoff)
         bucket = _rate_limit_buckets[user_id]
         while bucket and bucket[0] <= cutoff:
             bucket.popleft()
@@ -199,12 +200,21 @@ async def enforce_rate_limit(
     return user_id
 
 
+def _prune_buckets(buckets: Dict[str, Deque[float]], cutoff: float) -> None:
+    """Drop expired/empty buckets so memory doesn't grow unbounded. Call under lock."""
+    if len(buckets) < 500:
+        return
+    for key in [k for k, b in buckets.items() if not b or b[-1] <= cutoff]:
+        del buckets[key]
+
+
 def _get_client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "").strip()
     if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first
+        # Rightmost entry is appended by the trusted proxy; leftmost is client-controlled.
+        last = forwarded.split(",")[-1].strip()
+        if last:
+            return last
     return (request.client.host if request.client else None) or "unknown"
 
 
@@ -222,6 +232,7 @@ async def enforce_extract_rate_limit(
     cutoff = now - GUEST_EXTRACT_WINDOW_SECONDS
 
     with _rate_limit_lock:
+        _prune_buckets(_guest_rate_limit_buckets, cutoff)
         bucket = _guest_rate_limit_buckets[client_ip]
         while bucket and bucket[0] <= cutoff:
             bucket.popleft()
@@ -501,8 +512,18 @@ def _fetch_instagram_via_apify_sync(url: str) -> Tuple[str, Optional[str]]:
     return caption, display_url
 
 
+ALLOWED_IMAGE_HOST_SUFFIXES = ("cdninstagram.com", "fbcdn.net", "apifyusercontent.com")
+
+
 def _download_image_bytes_sync(image_url: str) -> Tuple[bytes, str]:
-    resp = requests.get(image_url, timeout=15)
+    parsed = urllib.parse.urlparse(image_url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if parsed.scheme != "https" or not any(
+        host == suffix or host.endswith(f".{suffix}")
+        for suffix in ALLOWED_IMAGE_HOST_SUFFIXES
+    ):
+        raise ValueError("Image host not allowed")
+    resp = requests.get(image_url, timeout=15, allow_redirects=False)
     resp.raise_for_status()
     img_bytes = resp.content
     if len(img_bytes) > MAX_IMAGE_BYTES:
