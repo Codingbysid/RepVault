@@ -19,6 +19,7 @@ class RepVaultApiTests(unittest.TestCase):
         main._token_cache.clear()
         main._rate_limit_buckets.clear()
         main._guest_rate_limit_buckets.clear()
+        main._url_cache.clear()
 
     def test_health_is_public(self):
         res = self.client.get("/health")

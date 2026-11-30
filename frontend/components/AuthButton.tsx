@@ -1,16 +1,13 @@
 "use client";
 
-import { useState, useEffect, useSyncExternalStore } from "react";
+import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "@/lib/supabase";
+import { useIsClient } from "@/lib/useIsClient";
 import { User } from "@supabase/supabase-js";
 import { LogIn, LogOut, UserPlus, X, Loader2 } from "lucide-react";
 
 type AuthMode = "signin" | "signup";
-
-const emptySubscribe = () => () => {};
-const getIsClient = () => true;
-const getIsServer = () => false;
 
 function getDisplayName(user: User | null): string {
   if (!user) return "";
@@ -24,11 +21,7 @@ function getDisplayName(user: User | null): string {
 export default function AuthButton() {
   const [user, setUser] = useState<User | null>(null);
   const [open, setOpen] = useState(false);
-  const isClient = useSyncExternalStore(
-    emptySubscribe,
-    getIsClient,
-    getIsServer
-  );
+  const isClient = useIsClient();
   const [mode, setMode] = useState<AuthMode>("signin");
 
   const [name, setName] = useState("");

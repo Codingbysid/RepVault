@@ -1,5 +1,4 @@
 import { toLocalDateKey } from "./streak";
-export { computeStreakDays } from "./streak";
 
 export function computeDailyCounts(
   completedAtList: string[],

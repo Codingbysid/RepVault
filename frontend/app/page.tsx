@@ -23,17 +23,13 @@ import ActiveSessionView, {
   CompletedExercisePayload,
 } from "@/components/ActiveSessionView";
 import AddExerciseModal from "@/components/AddExerciseModal";
+import ExtractionBar from "@/components/ExtractionBar";
+import SuggestedTodayCard from "@/components/SuggestedTodayCard";
+import WorkoutSummaryCard from "@/components/WorkoutSummaryCard";
 import {
-  Link2,
-  Upload,
-  Loader2,
-  Trash2,
-  Plus,
   CloudUpload,
-  Clock,
   Dumbbell,
   Flame,
-  Play,
   SlidersHorizontal,
   ChevronDown,
   ChevronUp,
@@ -587,107 +583,25 @@ export default function HomePage() {
             )}
 
             {/* Hero Ingestion Card */}
-            <section className="mb-5 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
-              <form
-                onSubmit={handleExtractUrl}
-                className="flex flex-col sm:flex-row gap-2.5"
-              >
-                <div className="relative flex-1">
-                  <Link2 className="absolute left-3.5 top-3 h-4 w-4 text-[#78716C]" />
-                  <input
-                    type="url"
-                    value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="Paste Reel or Short URL..."
-                    className="w-full rounded-xl border border-stone-200 bg-[#FAF9F6] py-2.5 pl-10 pr-4 text-sm text-[#1C1917] placeholder:text-stone-400 focus:border-[#1C1917] focus:bg-white focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex items-center justify-center gap-2 rounded-xl bg-[#1C1917] px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-60 active:scale-[0.98] transition"
-                >
-                  {loading ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{extractStage || "Extracting..."}</span>
-                    </>
-                  ) : (
-                    "Extract"
-                  )}
-                </button>
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-sm font-medium text-[#1C1917] hover:bg-stone-50 active:scale-[0.98] transition">
-                  <Upload className="h-4 w-4 text-[#78716C]" />
-                  Screenshot
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleImageUpload}
-                    className="hidden"
-                  />
-                </label>
-              </form>
-
-              {failedUrlError && (
-                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/90 p-3 text-xs text-amber-900 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="font-medium">
-                      Couldn&apos;t pull that link automatically ({failedUrlError}).
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFailedUrlError(null);
-                        setShowCaptionFallback(false);
-                      }}
-                      className="text-amber-700 hover:text-amber-950"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="rounded-lg bg-[#1C1917] px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 active:scale-[0.98] transition"
-                    >
-                      Upload Screenshot Instead
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowCaptionFallback((v) => !v)}
-                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100/60 active:scale-[0.98] transition"
-                    >
-                      {showCaptionFallback
-                        ? "Hide Caption Box"
-                        : "Paste Caption Text"}
-                    </button>
-                  </div>
-
-                  {showCaptionFallback && (
-                    <div className="space-y-2 pt-1">
-                      <textarea
-                        rows={4}
-                        value={captionText}
-                        onChange={(e) => setCaptionText(e.target.value)}
-                        placeholder="Paste the Instagram caption or workout list here..."
-                        className="w-full rounded-xl border border-amber-200 bg-white p-2.5 text-xs text-[#1C1917] focus:border-[#1C1917] focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={loading || captionText.trim().length < 10}
-                        onClick={handleExtractCaption}
-                        className="rounded-xl bg-[#1C1917] px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-40"
-                      >
-                        Extract from Caption
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
+            <ExtractionBar
+              urlInput={urlInput}
+              onUrlChange={setUrlInput}
+              loading={loading}
+              extractStage={extractStage}
+              failedUrlError={failedUrlError}
+              onDismissError={() => {
+                setFailedUrlError(null);
+                setShowCaptionFallback(false);
+              }}
+              showCaptionFallback={showCaptionFallback}
+              onToggleCaptionFallback={() => setShowCaptionFallback((v) => !v)}
+              captionText={captionText}
+              onCaptionChange={setCaptionText}
+              fileInputRef={fileInputRef}
+              onSubmitUrl={handleExtractUrl}
+              onImageUpload={handleImageUpload}
+              onExtractCaption={handleExtractCaption}
+            />
 
             {/* Mobile Collapsible Filters & Gear Toggle */}
             <div className="mb-4 md:hidden">
@@ -767,27 +681,10 @@ export default function HomePage() {
 
             {/* Suggested Today / Repeat Last Bar */}
             {suggestedWorkout && (
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-[#ECFDF5]/80 px-4 py-3">
-                <div className="min-w-0">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#047857]">
-                    {suggestedWorkout.badge}
-                  </span>
-                  <p className="truncate text-sm font-bold text-[#1C1917]">
-                    {suggestedWorkout.workout.title}
-                  </p>
-                  <p className="text-xs text-[#78716C]">
-                    {suggestedWorkout.subtitle} ·{" "}
-                    {suggestedWorkout.workout.exercises.length} exercises
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveWorkoutId(suggestedWorkout.workout.id)}
-                  className="shrink-0 rounded-xl bg-[#1C1917] px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800 active:scale-[0.98] transition"
-                >
-                  Start Session
-                </button>
-              </div>
+              <SuggestedTodayCard
+                suggestion={suggestedWorkout}
+                onStart={setActiveWorkoutId}
+              />
             )}
 
             {/* Collapsible Workout Summary Cards */}
@@ -813,122 +710,20 @@ export default function HomePage() {
                 </div>
               ) : (
                 <div className="grid gap-4 md:grid-cols-2">
-                  {filteredWorkouts.map((workout) => {
-                    const missingCount = workout.exercises.filter(
-                      (ex) =>
-                        getMissingGear(
-                          ex.equipment_required,
-                          availableEquipment
-                        ).length > 0
-                    ).length;
-
-                    return (
-                      <article
-                        key={workout.id}
-                        className="flex flex-col justify-between rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <h2 className="truncate text-lg font-bold tracking-tight text-[#1C1917]">
-                                {workout.title}
-                              </h2>
-                              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#78716C]">
-                                <span className="rounded-md border border-stone-200 bg-[#FAF9F6] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#1C1917]">
-                                  {workout.modality}
-                                </span>
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="h-3.5 w-3.5" />~
-                                  {workout.estimated_minutes} min
-                                </span>
-                                <span>
-                                  {workout.exercises.length} exercise
-                                  {workout.exercises.length === 1 ? "" : "s"}
-                                </span>
-                              </div>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => setActiveWorkoutId(workout.id)}
-                              className="flex shrink-0 items-center gap-1.5 rounded-xl bg-[#1C1917] px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800 active:scale-[0.98] transition"
-                            >
-                              <Play className="h-3.5 w-3.5 fill-current" />
-                              Start
-                            </button>
-                          </div>
-
-                          {/* Compact exercise preview */}
-                          <div className="mt-3.5 flex flex-wrap gap-1.5">
-                            {workout.exercises.slice(0, 4).map((ex) => (
-                              <span
-                                key={ex.id}
-                                className="rounded-md border border-stone-200/80 bg-[#FAF9F6] px-2 py-0.5 text-[11px] text-[#78716C]"
-                              >
-                                {ex.name}
-                              </span>
-                            ))}
-                            {workout.exercises.length > 4 && (
-                              <span className="px-1 py-0.5 text-[11px] text-[#78716C]">
-                                +{workout.exercises.length - 4} more
-                              </span>
-                            )}
-                          </div>
-
-                          {missingCount > 0 && (
-                            <p className="mt-2.5 text-[11px] font-medium text-[#92400E]">
-                              {missingCount} movement
-                              {missingCount === 1 ? "" : "s"} can be swapped inside session
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3">
-                          <button
-                            type="button"
-                            onClick={() => setAddTargetWorkout(workout)}
-                            className="flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#1C1917] hover:bg-stone-50 active:scale-[0.98] transition"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            Add Exercise
-                          </button>
-
-                          {confirmDeleteId === workout.id ? (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleConfirmDelete(workout.id)}
-                                disabled={deletingId === workout.id}
-                                className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                              >
-                                {deletingId === workout.id
-                                  ? "Deleting..."
-                                  : "Confirm"}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                disabled={deletingId === workout.id}
-                                className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#78716C]"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(workout.id)}
-                              className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 transition"
-                              title="Delete workout"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              Delete
-                            </button>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
+                  {filteredWorkouts.map((workout) => (
+                    <WorkoutSummaryCard
+                      key={workout.id}
+                      workout={workout}
+                      availableEquipment={availableEquipment}
+                      confirmDeleteId={confirmDeleteId}
+                      deletingId={deletingId}
+                      onStart={setActiveWorkoutId}
+                      onAddExercise={setAddTargetWorkout}
+                      onRequestDelete={setConfirmDeleteId}
+                      onCancelDelete={() => setConfirmDeleteId(null)}
+                      onConfirmDelete={handleConfirmDelete}
+                    />
+                  ))}
                 </div>
               )}
             </section>

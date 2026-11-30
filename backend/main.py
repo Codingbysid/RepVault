@@ -616,13 +616,52 @@ async def health():
     return {"status": "ok"}
 
 
+URL_CACHE_TTL_SECONDS = 600
+URL_CACHE_MAX_ENTRIES = 100
+_url_cache: Dict[str, Tuple[float, ExtractedWorkout]] = {}
+_url_cache_lock = threading.Lock()
+
+
+def _url_cache_get(url: str) -> Optional[ExtractedWorkout]:
+    with _url_cache_lock:
+        entry = _url_cache.get(url)
+        if entry and entry[0] > time.monotonic():
+            return entry[1].model_copy(deep=True)
+        _url_cache.pop(url, None)
+    return None
+
+
+def _url_cache_set(url: str, workout: ExtractedWorkout) -> None:
+    with _url_cache_lock:
+        if len(_url_cache) >= URL_CACHE_MAX_ENTRIES:
+            now = time.monotonic()
+            for key in [k for k, (exp, _) in _url_cache.items() if exp <= now]:
+                del _url_cache[key]
+            if len(_url_cache) >= URL_CACHE_MAX_ENTRIES:
+                _url_cache.pop(next(iter(_url_cache)))
+        _url_cache[url] = (
+            time.monotonic() + URL_CACHE_TTL_SECONDS,
+            workout.model_copy(deep=True),
+        )
+
+
 @app.post("/api/extract/url", response_model=ExtractedWorkout)
 async def extract_from_url(
     req: ExtractUrlRequest,
     _user_id: str = Depends(enforce_extract_rate_limit),
 ):
-    """Extracts workout from an IG Reel/Post, YouTube Short, or TikTok URL."""
+    """Extracts workout from a URL, with a short-lived cache for repeat links."""
     clean_url = validate_media_url(req.url)
+    cached = _url_cache_get(clean_url)
+    if cached:
+        return cached
+    result = await _extract_url_uncached(clean_url)
+    _url_cache_set(clean_url, result)
+    return result
+
+
+async def _extract_url_uncached(clean_url: str) -> ExtractedWorkout:
+    """Extracts workout from an IG Reel/Post, YouTube Short, or TikTok URL."""
     client = get_gemini_client()
     is_ig = _is_instagram_url(clean_url)
 
