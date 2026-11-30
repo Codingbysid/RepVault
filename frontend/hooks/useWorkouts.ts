@@ -289,6 +289,90 @@ export function useWorkouts() {
     [availableEquipment, userId]
   );
 
+  // 5. Delete a workout (cascades to exercises & logs in Supabase)
+  const deleteWorkout = useCallback(
+    async (workoutId: string) => {
+      const previousWorkouts = workouts;
+      // Optimistic removal
+      setWorkouts((prev) => prev.filter((w) => w.id !== workoutId));
+
+      if (!userId) return;
+
+      const { error } = await supabase
+        .from("workouts")
+        .delete()
+        .eq("id", workoutId)
+        .eq("user_id", userId);
+
+      if (error) {
+        // Roll back if Supabase delete fails
+        setWorkouts(previousWorkouts);
+        throw new Error(error.message);
+      }
+    },
+    [userId, workouts]
+  );
+
+  // 6. Manually add a custom exercise to an existing workout
+  const addExercise = useCallback(
+    async (workoutId: string, exercise: Omit<Exercise, "id">) => {
+      const targetWorkout = workouts.find((w) => w.id === workoutId);
+      const nextOrder = targetWorkout ? targetWorkout.exercises.length : 0;
+
+      // Local-only fallback if user is not signed in
+      if (!userId) {
+        const localEx: Exercise = {
+          ...exercise,
+          id: crypto.randomUUID(),
+        };
+        setWorkouts((prev) =>
+          prev.map((w) =>
+            w.id !== workoutId
+              ? w
+              : { ...w, exercises: [...w.exercises, localEx] }
+          )
+        );
+        return localEx;
+      }
+
+      const { data, error } = await supabase
+        .from("exercises")
+        .insert({
+          user_id: userId,
+          workout_id: workoutId,
+          name: exercise.name,
+          modality: exercise.modality,
+          movement_pattern: exercise.movement_pattern,
+          equipment_required: exercise.equipment_required,
+          sets: exercise.sets,
+          reps: exercise.reps,
+          weight_target: exercise.weight_target ?? "",
+          rest_seconds: exercise.rest_seconds,
+          rpe: exercise.rpe ?? "",
+          form_cues: exercise.form_cues,
+          youtube_url: exercise.youtube_url,
+          sort_order: nextOrder,
+        })
+        .select()
+        .single();
+
+      if (error || !data) {
+        throw new Error(error?.message || "Failed to add exercise");
+      }
+
+      const savedEx: Exercise = { ...data, last_log: null };
+      setWorkouts((prev) =>
+        prev.map((w) =>
+          w.id !== workoutId
+            ? w
+            : { ...w, exercises: [...w.exercises, savedEx] }
+        )
+      );
+      return savedEx;
+    },
+    [userId, workouts]
+  );
+
   return {
     userId,
     workouts,
@@ -297,5 +381,7 @@ export function useWorkouts() {
     saveWorkout,
     updateExercise,
     toggleEquipment,
+    deleteWorkout,
+    addExercise,
   };
 }

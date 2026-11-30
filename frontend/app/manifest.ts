@@ -4,10 +4,15 @@ type ExtendedManifest = MetadataRoute.Manifest & {
   share_target?: {
     action: string;
     method: "GET" | "POST";
+    enctype?: "application/x-www-form-urlencoded" | "multipart/form-data";
     params: {
       title?: string;
       text?: string;
       url?: string;
+      files?: Array<{
+        name: string;
+        accept: string | string[];
+      }>;
     };
   };
 };
@@ -40,11 +45,18 @@ export default function manifest(): ExtendedManifest {
     ],
     share_target: {
       action: "/share",
-      method: "GET",
+      method: "POST",
+      enctype: "multipart/form-data",
       params: {
         title: "title",
         text: "text",
         url: "url",
+        files: [
+          {
+            name: "screenshot",
+            accept: ["image/*"],
+          },
+        ],
       },
     },
   };

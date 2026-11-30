@@ -4,13 +4,15 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   Exercise,
+  Workout,
   ALL_MODALITIES,
   DEFAULT_EQUIPMENT,
 } from "@/types/workout";
 import { useWorkouts } from "@/hooks/useWorkouts";
 import ExerciseCard from "@/components/ExerciseCard";
 import AuthButton from "@/components/AuthButton";
-import { Link2, Upload, Dumbbell, Loader2 } from "lucide-react";
+import AddExerciseModal from "@/components/AddExerciseModal";
+import { Link2, Upload, Dumbbell, Loader2, Trash2, Plus } from "lucide-react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -24,7 +26,25 @@ export default function HomePage() {
     saveWorkout,
     updateExercise,
     toggleEquipment,
+    deleteWorkout,
+    addExercise,
   } = useWorkouts();
+
+  const [addTargetWorkout, setAddTargetWorkout] = useState<Workout | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleConfirmDelete = async (workoutId: string) => {
+    setDeletingId(workoutId);
+    try {
+      await deleteWorkout(workoutId);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to delete workout");
+    } finally {
+      setDeletingId(null);
+      setConfirmDeleteId(null);
+    }
+  };
 
   const handledShareRef = useRef(false);
 
@@ -32,33 +52,76 @@ export default function HomePage() {
     if (handledShareRef.current) return;
     const params = new URLSearchParams(window.location.search);
     const importUrl = params.get("importUrl");
-    if (!importUrl) return;
+    const importImage = params.get("importImage");
 
+    if (!importUrl && !importImage) return;
     handledShareRef.current = true;
-    setUrlInput(importUrl);
 
-    // Clean URL bar without reloading
+    // Clean query params without reloading
     window.history.replaceState({}, "", "/");
 
-    // Auto-trigger extraction
-    (async () => {
-      setLoading(true);
-      try {
-        const res = await fetch(`${API_BASE}/api/extract/url`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: importUrl }),
-        });
-        if (!res.ok) throw new Error("Failed to extract shared workout");
-        const data = await res.json();
-        await saveWorkout({ ...data, source_url: importUrl });
-        setUrlInput("");
-      } catch (err) {
-        alert(err instanceof Error ? err.message : "Error extracting shared URL");
-      } finally {
-        setLoading(false);
-      }
-    })();
+    if (importImage) {
+      (async () => {
+        setLoading(true);
+        try {
+          const cache = await caches.open("repvault-share-target");
+          const cachedResponse = await cache.match("/shared-screenshot");
+          if (!cachedResponse) return;
+
+          const blob = await cachedResponse.blob();
+          const fileName = decodeURIComponent(
+            cachedResponse.headers.get("X-File-Name") || "screenshot.jpg"
+          );
+          await cache.delete("/shared-screenshot");
+
+          const file = new File([blob], fileName, {
+            type: blob.type || "image/jpeg",
+          });
+
+          const formData = new FormData();
+          formData.append("file", file);
+
+          const res = await fetch(`${API_BASE}/api/extract/image`, {
+            method: "POST",
+            body: formData,
+          });
+          if (!res.ok) throw new Error("Failed to extract shared screenshot");
+          const data = await res.json();
+          await saveWorkout(data);
+        } catch (err) {
+          alert(
+            err instanceof Error ? err.message : "Error extracting shared image"
+          );
+        } finally {
+          setLoading(false);
+        }
+      })();
+      return;
+    }
+
+    if (importUrl) {
+      setUrlInput(importUrl);
+      (async () => {
+        setLoading(true);
+        try {
+          const res = await fetch(`${API_BASE}/api/extract/url`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: importUrl }),
+          });
+          if (!res.ok) throw new Error("Failed to extract shared workout");
+          const data = await res.json();
+          await saveWorkout({ ...data, source_url: importUrl });
+          setUrlInput("");
+        } catch (err) {
+          alert(
+            err instanceof Error ? err.message : "Error extracting shared URL"
+          );
+        } finally {
+          setLoading(false);
+        }
+      })();
+    }
   }, [saveWorkout]);
 
   const handleExtractUrl = async (e: React.FormEvent) => {
@@ -237,13 +300,56 @@ export default function HomePage() {
         ) : (
           filteredWorkouts.map((workout) => (
             <div key={workout.id} className="space-y-3">
-              <div className="flex items-baseline justify-between">
-                <h2 className="text-lg font-semibold text-zinc-100">
-                  {workout.title}
-                </h2>
-                <span className="text-xs text-zinc-400">
-                  {workout.modality} • ~{workout.estimated_minutes} min
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-semibold text-zinc-100">
+                    {workout.title}
+                  </h2>
+                  <span className="text-xs text-zinc-400">
+                    {workout.modality} • ~{workout.estimated_minutes} min
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddTargetWorkout(workout)}
+                    className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:border-indigo-500/40 hover:bg-indigo-500/10 hover:text-indigo-300 transition"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Exercise
+                  </button>
+                  {confirmDeleteId === workout.id ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleConfirmDelete(workout.id)}
+                        disabled={deletingId === workout.id}
+                        className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50"
+                      >
+                        {deletingId === workout.id ? "Deleting..." : "Confirm Delete"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        disabled={deletingId === workout.id}
+                        className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(workout.id)}
+                      className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5 text-xs font-medium text-zinc-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400 transition"
+                      title="Delete workout"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="grid gap-3 md:grid-cols-2">
                 {workout.exercises.map((ex) => (
@@ -260,6 +366,16 @@ export default function HomePage() {
           ))
         )}
       </section>
+
+      {addTargetWorkout && (
+        <AddExerciseModal
+          workoutTitle={addTargetWorkout.title}
+          onClose={() => setAddTargetWorkout(null)}
+          onSubmit={async (newExercise) => {
+            await addExercise(addTargetWorkout.id, newExercise);
+          }}
+        />
+      )}
     </main>
   );
 }
