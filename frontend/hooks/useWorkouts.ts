@@ -4,16 +4,28 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/lib/supabase";
 import { fetchUserEquipment } from "@/lib/equipment";
 import { insertWorkoutWithExercises, NewWorkoutInput } from "@/lib/workouts-db";
-import { computeStreakDays } from "@/lib/stats";
+import { computeStreakDays } from "@/lib/streak";
+import { CompletedExercisePayload } from "@/components/ActiveSessionView";
 import { Exercise, ExerciseLastLog, Workout } from "@/types/workout";
 
 const DEFAULT_ACTIVE_EQUIPMENT = ["Bodyweight"];
 const GUEST_WORKOUTS_KEY = "repvault_guest_workouts";
+const GUEST_EQUIPMENT_KEY = "repvault_guest_equipment";
+const GUEST_LOGS_KEY = "repvault_guest_logs";
 const SESSION_DRAFTS_KEY = "repvault_session_drafts";
 
 interface SessionDraft {
   completed?: boolean;
   session_notes?: string;
+}
+
+interface GuestLogSnapshot {
+  exercise_id: string;
+  logged_sets: number;
+  logged_reps: string;
+  logged_weight: string;
+  notes: string | null;
+  completed_at: string;
 }
 
 function readLocalJson<T>(key: string, fallback: T): T {
@@ -36,7 +48,10 @@ function writeLocalJson<T>(key: string, value: T): void {
 }
 
 function applySessionDrafts(workouts: Workout[]): Workout[] {
-  const drafts = readLocalJson<Record<string, SessionDraft>>(SESSION_DRAFTS_KEY, {});
+  const drafts = readLocalJson<Record<string, SessionDraft>>(
+    SESSION_DRAFTS_KEY,
+    {}
+  );
   if (Object.keys(drafts).length === 0) return workouts;
   return workouts.map((w) => ({
     ...w,
@@ -53,6 +68,40 @@ function applySessionDrafts(workouts: Workout[]): Workout[] {
   }));
 }
 
+function applyGuestLogs(workouts: Workout[]): {
+  workouts: Workout[];
+  streak: number;
+  dates: string[];
+} {
+  const guestLogs = readLocalJson<GuestLogSnapshot[]>(GUEST_LOGS_KEY, []);
+  const latestMap = new Map<string, ExerciseLastLog>();
+  const dates: string[] = [];
+
+  for (const row of guestLogs) {
+    dates.push(row.completed_at);
+    if (!latestMap.has(row.exercise_id)) {
+      latestMap.set(row.exercise_id, {
+        logged_sets: row.logged_sets,
+        logged_reps: row.logged_reps,
+        logged_weight: row.logged_weight,
+        completed_at: row.completed_at,
+      });
+    }
+  }
+
+  return {
+    workouts: workouts.map((w) => ({
+      ...w,
+      exercises: w.exercises.map((ex) => ({
+        ...ex,
+        last_log: latestMap.get(ex.id) ?? ex.last_log ?? null,
+      })),
+    })),
+    streak: computeStreakDays(dates),
+    dates,
+  };
+}
+
 export function useWorkouts() {
   const [userId, setUserId] = useState<string | null>(null);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
@@ -65,6 +114,8 @@ export function useWorkouts() {
   const [streakDays, setStreakDays] = useState(0);
 
   const workoutsRef = useRef<Workout[]>(workouts);
+  const logDatesRef = useRef<string[]>([]);
+
   useEffect(() => {
     workoutsRef.current = workouts;
   }, [workouts]);
@@ -86,12 +137,21 @@ export function useWorkouts() {
       if (!mounted) return;
 
       const guestWorkouts = readLocalJson<Workout[]>(GUEST_WORKOUTS_KEY, []);
+      const guestEquip = readLocalJson<string[]>(
+        GUEST_EQUIPMENT_KEY,
+        DEFAULT_ACTIVE_EQUIPMENT
+      );
 
       if (!user) {
+        const applied = applyGuestLogs(applySessionDrafts(guestWorkouts));
+        logDatesRef.current = applied.dates;
         setUserId(null);
-        setWorkouts(applySessionDrafts(guestWorkouts));
+        setWorkouts(applied.workouts);
         setPendingGuestWorkouts([]);
-        setAvailableEquipment(DEFAULT_ACTIVE_EQUIPMENT);
+        setAvailableEquipment(
+          guestEquip.length > 0 ? guestEquip : DEFAULT_ACTIVE_EQUIPMENT
+        );
+        setStreakDays(applied.streak);
         setLoadingData(false);
         return;
       }
@@ -137,6 +197,7 @@ export function useWorkouts() {
             }
           }
         }
+        logDatesRef.current = logDates;
         setStreakDays(computeStreakDays(logDates));
 
         const formatted: Workout[] = (workoutsRes.data || []).map((w) => ({
@@ -177,11 +238,20 @@ export function useWorkouts() {
       if (session?.user) {
         init();
       } else {
-        setUserId(null);
         const guestWorkouts = readLocalJson<Workout[]>(GUEST_WORKOUTS_KEY, []);
-        setWorkouts(applySessionDrafts(guestWorkouts));
+        const guestEquip = readLocalJson<string[]>(
+          GUEST_EQUIPMENT_KEY,
+          DEFAULT_ACTIVE_EQUIPMENT
+        );
+        const applied = applyGuestLogs(applySessionDrafts(guestWorkouts));
+        logDatesRef.current = applied.dates;
+        setUserId(null);
+        setWorkouts(applied.workouts);
         setPendingGuestWorkouts([]);
-        setAvailableEquipment(DEFAULT_ACTIVE_EQUIPMENT);
+        setAvailableEquipment(
+          guestEquip.length > 0 ? guestEquip : DEFAULT_ACTIVE_EQUIPMENT
+        );
+        setStreakDays(applied.streak);
       }
     });
 
@@ -268,7 +338,7 @@ export function useWorkouts() {
     setPendingGuestWorkouts([]);
   }, []);
 
-  // 3a. Local-only state update for responsive typing & session checkboxes (no DB write!)
+  // 3a. Local-only state update for responsive typing & session checkboxes
   const updateExerciseLocal = useCallback(
     (workoutId: string, updated: Exercise) => {
       setWorkouts((prev) => {
@@ -341,19 +411,34 @@ export function useWorkouts() {
     [updateExerciseLocal, userId]
   );
 
-  // 4. Finish & log all checked-off exercises in a workout once explicitly
-  const finishWorkoutSession = useCallback(
-    async (workoutId: string): Promise<number> => {
-      const targetWorkout = workoutsRef.current.find((w) => w.id === workoutId);
-      if (!targetWorkout) return 0;
-
-      const completedExercises = targetWorkout.exercises.filter(
-        (ex) => ex.completed
-      );
-      if (completedExercises.length === 0) return 0;
+  // 4a. Finish & log set-by-set active workout session
+  const finishActiveSession = useCallback(
+    async (
+      workoutId: string,
+      completed: CompletedExercisePayload[]
+    ): Promise<number> => {
+      if (completed.length === 0) return 0;
 
       setSyncError(null);
       const nowIso = new Date().toISOString();
+
+      const summarized = completed.map(({ exercise, setsCompleted, notes }) => {
+        const lastSet = setsCompleted[setsCompleted.length - 1];
+        const loggedReps =
+          setsCompleted.map((s) => s.reps).every((r) => r === lastSet.reps)
+            ? lastSet.reps
+            : setsCompleted.map((s) => s.reps).join(", ");
+        const loggedWeight =
+          lastSet.weight.trim() || exercise.weight_target || "";
+
+        return {
+          exerciseId: exercise.id,
+          logged_sets: setsCompleted.length,
+          logged_reps: loggedReps,
+          logged_weight: loggedWeight,
+          notes: notes.trim() || null,
+        };
+      });
 
       if (userId) {
         let sessionId: string | null = null;
@@ -362,7 +447,7 @@ export function useWorkouts() {
           .insert({
             user_id: userId,
             workout_id: workoutId,
-            completed_exercises: completedExercises.length,
+            completed_exercises: summarized.length,
             completed_at: nowIso,
           })
           .select("id")
@@ -379,13 +464,13 @@ export function useWorkouts() {
           throw new Error(sessionErr.message);
         }
 
-        const logPayloads = completedExercises.map((ex) => ({
+        const logPayloads = summarized.map((item) => ({
           user_id: userId,
-          exercise_id: ex.id,
-          logged_sets: ex.sets,
-          logged_reps: ex.reps,
-          logged_weight: ex.weight_target ?? "",
-          notes: ex.session_notes?.trim() || null,
+          exercise_id: item.exerciseId,
+          logged_sets: item.logged_sets,
+          logged_reps: item.logged_reps,
+          logged_weight: item.logged_weight,
+          notes: item.notes,
           completed_at: nowIso,
           ...(sessionId ? { session_id: sessionId } : {}),
         }));
@@ -398,18 +483,27 @@ export function useWorkouts() {
           setSyncError(`Failed to log exercises: ${logErr.message}`);
           throw new Error(logErr.message);
         }
+      } else {
+        const existingGuestLogs = readLocalJson<GuestLogSnapshot[]>(
+          GUEST_LOGS_KEY,
+          []
+        );
+        const newGuestLogs: GuestLogSnapshot[] = summarized.map((item) => ({
+          exercise_id: item.exerciseId,
+          logged_sets: item.logged_sets,
+          logged_reps: item.logged_reps,
+          logged_weight: item.logged_weight,
+          notes: item.notes,
+          completed_at: nowIso,
+        }));
+        writeLocalJson(GUEST_LOGS_KEY, [...newGuestLogs, ...existingGuestLogs]);
       }
 
-      const loggedIds = new Set(completedExercises.map((ex) => ex.id));
-      const drafts = readLocalJson<Record<string, SessionDraft>>(
-        SESSION_DRAFTS_KEY,
-        {}
-      );
-      for (const id of loggedIds) {
-        delete drafts[id];
-      }
-      writeLocalJson(SESSION_DRAFTS_KEY, drafts);
+      const nextDates = [nowIso, ...logDatesRef.current];
+      logDatesRef.current = nextDates;
+      setStreakDays(computeStreakDays(nextDates));
 
+      const logById = new Map(summarized.map((s) => [s.exerciseId, s]));
       setWorkouts((prev) => {
         const next = prev.map((w) =>
           w.id !== workoutId
@@ -417,11 +511,12 @@ export function useWorkouts() {
             : {
                 ...w,
                 exercises: w.exercises.map((ex) => {
-                  if (!loggedIds.has(ex.id)) return ex;
+                  const item = logById.get(ex.id);
+                  if (!item) return ex;
                   const freshLog: ExerciseLastLog = {
-                    logged_sets: ex.sets,
-                    logged_reps: ex.reps,
-                    logged_weight: ex.weight_target ?? "",
+                    logged_sets: item.logged_sets,
+                    logged_reps: item.logged_reps,
+                    logged_weight: item.logged_weight,
                     completed_at: nowIso,
                   };
                   return {
@@ -439,26 +534,54 @@ export function useWorkouts() {
         return next;
       });
 
-      setStreakDays((prev) => Math.max(prev, 1));
-      return completedExercises.length;
+      return summarized.length;
     },
     [userId]
   );
 
-  // 5. Toggle equipment availability in pantry (with error check & rollback)
+  // 4b. Legacy card-level finish helper (delegates to same log & streak math)
+  const finishWorkoutSession = useCallback(
+    async (workoutId: string): Promise<number> => {
+      const targetWorkout = workoutsRef.current.find((w) => w.id === workoutId);
+      if (!targetWorkout) return 0;
+
+      const completed = targetWorkout.exercises
+        .filter((ex) => ex.completed)
+        .map((ex) => ({
+          exercise: ex,
+          setsCompleted: Array.from(
+            { length: Math.max(1, ex.sets || 3) },
+            (_, idx) => ({
+              setNumber: idx + 1,
+              weight: ex.weight_target || "",
+              reps: ex.reps || "8-12",
+              done: true,
+            })
+          ),
+          notes: ex.session_notes || "",
+        }));
+
+      return finishActiveSession(workoutId, completed);
+    },
+    [finishActiveSession]
+  );
+
+  // 5. Toggle equipment availability in pantry (persisted for both guests and signed-in users)
   const toggleEquipment = useCallback(
     async (equipmentName: string) => {
       const previous = availableEquipment;
       const currentlyActive = previous.includes(equipmentName);
       const nextActive = !currentlyActive;
+      const nextList = nextActive
+        ? [...previous, equipmentName]
+        : previous.filter((item) => item !== equipmentName);
 
-      setAvailableEquipment(
-        nextActive
-          ? [...previous, equipmentName]
-          : previous.filter((item) => item !== equipmentName)
-      );
+      setAvailableEquipment(nextList);
 
-      if (!userId) return;
+      if (!userId) {
+        writeLocalJson(GUEST_EQUIPMENT_KEY, nextList);
+        return;
+      }
 
       const { error } = await supabase.from("user_equipment").upsert(
         {
@@ -584,6 +707,7 @@ export function useWorkouts() {
     saveWorkout,
     updateExerciseLocal,
     persistExercise,
+    finishActiveSession,
     finishWorkoutSession,
     toggleEquipment,
     deleteWorkout,

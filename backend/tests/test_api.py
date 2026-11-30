@@ -99,8 +99,12 @@ class RepVaultApiTests(unittest.TestCase):
         self.assertEqual(res_size.status_code, 413)
 
     @patch("main._verify_token_with_supabase", return_value="user-rate")
+    @patch(
+        "main.resolve_youtube_tutorial",
+        return_value="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    )
     @patch("main._swap_with_gemini_sync")
-    def test_swap_succeeds_and_rate_limits(self, mock_swap, _mock_verify):
+    def test_swap_succeeds_and_rate_limits(self, mock_swap, _mock_yt, _mock_verify):
         mock_swap.return_value = main.ExerciseItem(
             name="Dumbbell Bent-Over Row",
             modality="Strength & Hypertrophy",
@@ -133,7 +137,9 @@ class RepVaultApiTests(unittest.TestCase):
         with patch.object(main, "RATE_LIMIT_REQUESTS", 2):
             r1 = self.client.post("/api/swap", json=payload, headers=headers)
             self.assertEqual(r1.status_code, 200)
-            self.assertIn("youtube.com/results?search_query=", r1.json()["youtube_url"])
+            self.assertEqual(
+                r1.json()["youtube_url"], "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+            )
 
             r2 = self.client.post("/api/swap", json=payload, headers=headers)
             self.assertEqual(r2.status_code, 200)

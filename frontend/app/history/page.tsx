@@ -3,7 +3,8 @@
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
 import { ALL_MODALITIES } from "@/types/workout";
-import { computeStreakDays, computeDailyCounts } from "@/lib/stats";
+import { computeStreakDays } from "@/lib/streak";
+import { computeDailyCounts } from "@/lib/stats";
 import TopNav from "@/components/TopNav";
 import BottomNav from "@/components/BottomNav";
 import Toast, { ToastTone } from "@/components/Toast";
@@ -360,8 +361,11 @@ export default function WorkoutHistoryPage() {
         </div>
 
         {!userId && !loading && (
-          <div className="mb-6 rounded-2xl border border-amber-200 bg-[#FFFBEB] p-4 text-xs text-[#92400E]">
-            Sign in to view your synced Supabase workout history.
+          <div className="mb-6 rounded-2xl border border-stone-200 bg-white px-4 py-3 text-xs text-[#78716C] shadow-[0_1px_2px_rgba(28,25,23,0.03)]">
+            <span className="font-medium text-[#1C1917]">
+              Sign in with your email
+            </span>{" "}
+            to sync your workouts and history across devices.
           </div>
         )}
 
@@ -403,24 +407,26 @@ export default function WorkoutHistoryPage() {
                   </p>
                 </div>
 
-                {/* 10-bar stone sparkline */}
-                <div className="flex items-end gap-1 h-7" aria-hidden="true">
-                  {exerciseSparkline.map((count, i) => {
-                    const pct =
-                      count === 0
-                        ? 18
-                        : Math.max(28, Math.round((count / maxExerciseBar) * 100));
-                    return (
-                      <span
-                        key={i}
-                        className={`w-1.5 rounded-t-xs ${
-                          count > 0 ? "bg-[#1C1917]" : "bg-stone-200"
-                        }`}
-                        style={{ height: `${pct}%` }}
-                      />
-                    );
-                  })}
-                </div>
+                {/* 10-bar stone sparkline (hidden when empty) */}
+                {rangeLogs.length > 0 && (
+                  <div className="flex items-end gap-1 h-7" aria-hidden="true">
+                    {exerciseSparkline.map((count, i) => {
+                      const pct =
+                        count === 0
+                          ? 18
+                          : Math.max(28, Math.round((count / maxExerciseBar) * 100));
+                      return (
+                        <span
+                          key={i}
+                          className={`w-1.5 rounded-t-xs ${
+                            count > 0 ? "bg-[#1C1917]" : "bg-stone-200"
+                          }`}
+                          style={{ height: `${pct}%` }}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -444,31 +450,39 @@ export default function WorkoutHistoryPage() {
                     <span className="text-xs text-[#78716C]">days</span>
                   </div>
                   <p className="mt-1 text-[11px] text-[#78716C]">
-                    Current ·{" "}
-                    <span className="font-medium text-[#047857]">
-                      {streakDays} day streak
-                    </span>
+                    {logs.length === 0 ? (
+                      "Log a session to start your streak"
+                    ) : (
+                      <>
+                        Current ·{" "}
+                        <span className="font-medium text-[#047857]">
+                          {streakDays} day streak
+                        </span>
+                      </>
+                    )}
                   </p>
                 </div>
 
-                {/* 14-bar emerald sparkline */}
-                <div className="flex items-end gap-0.5 h-7" aria-hidden="true">
-                  {activeSparkline.map((count, i) => {
-                    const pct =
-                      count === 0
-                        ? 18
-                        : Math.max(30, Math.round((count / maxActiveBar) * 100));
-                    return (
-                      <span
-                        key={i}
-                        className={`w-1.5 rounded-t-xs ${
-                          count > 0 ? "bg-emerald-500" : "bg-emerald-100"
-                        }`}
-                        style={{ height: `${pct}%` }}
-                      />
-                    );
-                  })}
-                </div>
+                {/* 14-bar emerald sparkline (hidden when empty) */}
+                {logs.length > 0 && (
+                  <div className="flex items-end gap-0.5 h-7" aria-hidden="true">
+                    {activeSparkline.map((count, i) => {
+                      const pct =
+                        count === 0
+                          ? 18
+                          : Math.max(30, Math.round((count / maxActiveBar) * 100));
+                      return (
+                        <span
+                          key={i}
+                          className={`w-1.5 rounded-t-xs ${
+                            count > 0 ? "bg-emerald-500" : "bg-emerald-100"
+                          }`}
+                          style={{ height: `${pct}%` }}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -504,13 +518,6 @@ export default function WorkoutHistoryPage() {
                         }`
                       : "No sessions logged yet"}
                   </p>
-                </div>
-
-                <div className="h-1 w-14 shrink-0 rounded-full bg-stone-200 overflow-hidden">
-                  <div
-                    className="h-full bg-[#1C1917]"
-                    style={{ width: latestLog ? "65%" : "0%" }}
-                  />
                 </div>
               </div>
             </div>

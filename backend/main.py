@@ -7,6 +7,7 @@ import threading
 import time
 import urllib.parse
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from typing import Deque, Dict, List, Optional, Tuple
 
 import requests
@@ -296,15 +297,38 @@ def validate_image_upload(content_type: Optional[str], img_bytes: bytes) -> str:
     return "image/jpeg"
 
 
-def build_youtube_fallback(exercise_name: str) -> str:
-    q = urllib.parse.quote_plus(f"{exercise_name} proper form tutorial")
-    return f"https://www.youtube.com/results?search_query={q}"
+def resolve_youtube_tutorial(exercise_name: str) -> str:
+    """Resolves one real YouTube form video URL via yt-dlp metadata search, falling back to search URL."""
+    fallback = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(f'{exercise_name} proper form tutorial')}"
+    ydl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": True,
+        "skip_download": True,
+        "socket_timeout": 6,
+    }
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(
+                f"ytsearch1:{exercise_name} proper form tutorial",
+                download=False,
+            )
+            entries = (info or {}).get("entries") or []
+            if entries and entries[0].get("id"):
+                return f"https://www.youtube.com/watch?v={entries[0]['id']}"
+    except Exception:
+        pass
+    return fallback
 
 
 def ensure_youtube_links(workout: ExtractedWorkout) -> ExtractedWorkout:
-    for ex in workout.exercises:
-        if not ex.youtube_url:
-            ex.youtube_url = build_youtube_fallback(ex.name)
+    missing = [ex for ex in workout.exercises if not ex.youtube_url]
+    if not missing:
+        return workout
+    with ThreadPoolExecutor(max_workers=min(5, len(missing))) as pool:
+        resolved = list(pool.map(lambda ex: resolve_youtube_tutorial(ex.name), missing))
+    for ex, url in zip(missing, resolved):
+        ex.youtube_url = url
     return workout
 
 
@@ -419,7 +443,7 @@ async def extract_from_url(
             parsed = await asyncio.to_thread(
                 _extract_video_with_gemini_sync, client, video_path, title, description
             )
-            return ensure_youtube_links(parsed)
+            return await asyncio.to_thread(ensure_youtube_links, parsed)
     except HTTPException:
         raise
     except yt_dlp.utils.DownloadError:
@@ -450,7 +474,7 @@ async def extract_from_image(
         parsed = await asyncio.to_thread(
             _extract_image_with_gemini_sync, client, img_bytes, mime_type
         )
-        return ensure_youtube_links(parsed)
+        return await asyncio.to_thread(ensure_youtube_links, parsed)
     except HTTPException:
         raise
     except Exception:
@@ -478,7 +502,9 @@ async def swap_exercise(
     try:
         swapped = await asyncio.to_thread(_swap_with_gemini_sync, client, prompt)
         if not swapped.youtube_url:
-            swapped.youtube_url = build_youtube_fallback(swapped.name)
+            swapped.youtube_url = await asyncio.to_thread(
+                resolve_youtube_tutorial, swapped.name
+            )
         return swapped
     except HTTPException:
         raise

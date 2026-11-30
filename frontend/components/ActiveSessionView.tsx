@@ -1,0 +1,388 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { Workout, Exercise } from "@/types/workout";
+import { hasRequiredGear } from "@/lib/equipment";
+import {
+  ArrowLeft,
+  Check,
+  Timer,
+  Play,
+  Pause,
+  RotateCcw,
+  Plus,
+  PlayCircle,
+  RefreshCw,
+} from "lucide-react";
+
+export interface SetLogRow {
+  setNumber: number;
+  weight: string;
+  reps: string;
+  done: boolean;
+}
+
+export interface CompletedExercisePayload {
+  exercise: Exercise;
+  setsCompleted: SetLogRow[];
+  notes: string;
+}
+
+interface Props {
+  workout: Workout;
+  availableEquipment: string[];
+  isGuest: boolean;
+  onClose: () => void;
+  onSwap: (exercise: Exercise) => Promise<void>;
+  onFinishSession: (completed: CompletedExercisePayload[]) => Promise<void>;
+}
+
+function formatClock(sec: number) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export default function ActiveSessionView({
+  workout,
+  availableEquipment,
+  isGuest,
+  onClose,
+  onSwap,
+  onFinishSession,
+}: Props) {
+  // Initialize set-by-set rows from each exercise's prescription
+  const [setMap, setSetMap] = useState<Record<string, SetLogRow[]>>(() => {
+    const initial: Record<string, SetLogRow[]> = {};
+    for (const ex of workout.exercises) {
+      const count = Math.max(1, ex.sets || 3);
+      initial[ex.id] = Array.from({ length: count }, (_, idx) => ({
+        setNumber: idx + 1,
+        weight: ex.weight_target || ex.last_log?.logged_weight || "",
+        reps: ex.reps || "8-12",
+        done: false,
+      }));
+    }
+    return initial;
+  });
+
+  const [notesMap, setNotesMap] = useState<Record<string, string>>({});
+  const [finishing, setFinishing] = useState(false);
+  const [swappingId, setSwappingId] = useState<string | null>(null);
+
+  // Single shared rest timer for the active set
+  const [restSeconds, setRestSeconds] = useState(0);
+  const [restRunning, setRestRunning] = useState(false);
+  const [restLabel, setRestLabel] = useState<string>("");
+
+  useEffect(() => {
+    if (!restRunning) return;
+    const id = setInterval(() => {
+      setRestSeconds((prev) => {
+        if (prev <= 1) {
+          clearInterval(id);
+          setRestRunning(false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [restRunning]);
+
+  const toggleSetDone = (ex: Exercise, setIdx: number) => {
+    setSetMap((prev) => {
+      const rows = [...(prev[ex.id] || [])];
+      const nextDone = !rows[setIdx].done;
+      rows[setIdx] = { ...rows[setIdx], done: nextDone };
+
+      if (nextDone) {
+        setRestSeconds(ex.rest_seconds || 60);
+        setRestLabel(`${ex.name} · Set ${setIdx + 1}`);
+        setRestRunning(true);
+      }
+      return { ...prev, [ex.id]: rows };
+    });
+  };
+
+  const updateSetField = (
+    exId: string,
+    setIdx: number,
+    field: "weight" | "reps",
+    value: string
+  ) => {
+    setSetMap((prev) => {
+      const rows = [...(prev[exId] || [])];
+      rows[setIdx] = { ...rows[setIdx], [field]: value };
+      return { ...prev, [exId]: rows };
+    });
+  };
+
+  const addSetRow = (ex: Exercise) => {
+    setSetMap((prev) => {
+      const rows = prev[ex.id] || [];
+      const last = rows[rows.length - 1];
+      return {
+        ...prev,
+        [ex.id]: [
+          ...rows,
+          {
+            setNumber: rows.length + 1,
+            weight: last?.weight || "",
+            reps: last?.reps || ex.reps || "8-12",
+            done: false,
+          },
+        ],
+      };
+    });
+  };
+
+  const handleSwapClick = async (ex: Exercise) => {
+    setSwappingId(ex.id);
+    try {
+      await onSwap(ex);
+    } finally {
+      setSwappingId(null);
+    }
+  };
+
+  const totalDoneSets = Object.values(setMap)
+    .flat()
+    .filter((s) => s.done).length;
+
+  const handleFinish = async () => {
+    const payload: CompletedExercisePayload[] = workout.exercises
+      .map((ex) => ({
+        exercise: ex,
+        setsCompleted: (setMap[ex.id] || []).filter((s) => s.done),
+        notes: notesMap[ex.id] || "",
+      }))
+      .filter((item) => item.setsCompleted.length > 0);
+
+    if (payload.length === 0) return;
+    setFinishing(true);
+    try {
+      await onFinishSession(payload);
+      onClose();
+    } finally {
+      setFinishing(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4 pb-24">
+      {/* Sticky Session Header + Shared Rest Timer */}
+      <div className="sticky top-16 z-20 -mx-4 sm:-mx-6 border-b border-stone-200 bg-[#FAF9F6]/95 px-4 sm:px-6 py-3 backdrop-blur-sm">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-[#1C1917] hover:bg-stone-50 active:scale-[0.98] transition"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Library
+          </button>
+
+          <button
+            type="button"
+            disabled={finishing || totalDoneSets === 0}
+            onClick={handleFinish}
+            className="rounded-xl bg-[#1C1917] px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-40 active:scale-[0.98] transition"
+          >
+            {finishing
+              ? "Saving..."
+              : isGuest
+              ? `Finish (${totalDoneSets} sets · Local)`
+              : `Finish & Log (${totalDoneSets} sets)`}
+          </button>
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="truncate text-lg font-bold tracking-tight text-[#1C1917]">
+            {workout.title}
+          </h2>
+          {restSeconds > 0 || restRunning ? (
+            <div className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-[#ECFDF5] px-3 py-1 text-xs text-[#047857]">
+              <Timer className="h-3.5 w-3.5" />
+              <span className="font-mono font-semibold tabular-nums">
+                {formatClock(restSeconds)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setRestRunning((r) => !r)}
+                className="p-0.5 hover:text-emerald-950"
+                aria-label="Toggle rest timer"
+              >
+                {restRunning ? (
+                  <Pause className="h-3 w-3" />
+                ) : (
+                  <Play className="h-3 w-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRestRunning(false);
+                  setRestSeconds(0);
+                }}
+                className="p-0.5 hover:text-emerald-950"
+                aria-label="Reset rest timer"
+              >
+                <RotateCcw className="h-3 w-3" />
+              </button>
+            </div>
+          ) : (
+            <span className="text-xs text-[#78716C]">
+              Check a set to start rest
+            </span>
+          )}
+        </div>
+        {restLabel && restSeconds > 0 && (
+          <p className="mt-0.5 truncate text-[11px] text-[#78716C]">
+            Resting after {restLabel}
+          </p>
+        )}
+      </div>
+
+      {/* Exercise Set-by-Set Cards */}
+      <div className="space-y-4">
+        {workout.exercises.map((ex) => {
+          const rows = setMap[ex.id] || [];
+          const missingGear = !hasRequiredGear(
+            ex.equipment_required,
+            availableEquipment
+          );
+
+          return (
+            <div
+              key={ex.id}
+              className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] space-y-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-semibold text-[#1C1917]">{ex.name}</h3>
+                  <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                    <span className="rounded-md border border-stone-200/80 bg-[#FAF9F6] px-2 py-0.5 text-[#78716C]">
+                      {ex.movement_pattern}
+                    </span>
+                    {ex.last_log && (
+                      <span className="rounded-md border border-emerald-200 bg-[#ECFDF5] px-2 py-0.5 font-mono text-[#047857]">
+                        Last: {ex.last_log.logged_weight || "BW"} ×{" "}
+                        {ex.last_log.logged_reps || "—"}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {missingGear && (
+                    <button
+                      type="button"
+                      onClick={() => handleSwapClick(ex)}
+                      disabled={swappingId === ex.id}
+                      className="flex items-center gap-1 rounded-lg border border-amber-200 bg-[#FFFBEB] px-2 py-1 text-[11px] font-medium text-[#92400E] hover:bg-amber-100/70 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${
+                          swappingId === ex.id ? "animate-spin" : ""
+                        }`}
+                      />
+                      {swappingId === ex.id ? "Swapping..." : "Swap"}
+                    </button>
+                  )}
+                  <a
+                    href={ex.youtube_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-lg border border-stone-200 bg-white p-1.5 text-red-600 hover:bg-red-50"
+                    title="Watch form tutorial"
+                  >
+                    <PlayCircle className="h-4 w-4" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Set Rows */}
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-12 gap-2 px-1 text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+                  <span className="col-span-2">Set</span>
+                  <span className="col-span-4">Weight</span>
+                  <span className="col-span-4">Reps</span>
+                  <span className="col-span-2 text-right">Done</span>
+                </div>
+                {rows.map((row, idx) => (
+                  <div
+                    key={row.setNumber}
+                    className={`grid grid-cols-12 items-center gap-2 rounded-xl border px-2 py-1.5 transition ${
+                      row.done
+                        ? "border-emerald-200 bg-[#ECFDF5]/70"
+                        : "border-stone-200/80 bg-[#FAF9F6]"
+                    }`}
+                  >
+                    <span className="col-span-2 font-mono text-xs font-semibold text-[#78716C]">
+                      {row.setNumber}
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="BW / kg"
+                      value={row.weight}
+                      onChange={(e) =>
+                        updateSetField(ex.id, idx, "weight", e.target.value)
+                      }
+                      className="col-span-4 rounded-lg border border-stone-200 bg-white px-2 py-1 font-mono text-xs font-semibold text-[#1C1917] focus:border-[#1C1917] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={row.reps}
+                      onChange={(e) =>
+                        updateSetField(ex.id, idx, "reps", e.target.value)
+                      }
+                      className="col-span-4 rounded-lg border border-stone-200 bg-white px-2 py-1 font-mono text-xs font-semibold text-[#1C1917] focus:border-[#1C1917] focus:outline-none"
+                    />
+                    <div className="col-span-2 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => toggleSetDone(ex, idx)}
+                        className={`flex h-7 w-7 items-center justify-center rounded-lg border transition active:scale-95 ${
+                          row.done
+                            ? "border-emerald-600 bg-emerald-600 text-white"
+                            : "border-stone-300 bg-white text-stone-400 hover:border-stone-400"
+                        }`}
+                        aria-label={`Mark set ${row.setNumber} complete`}
+                      >
+                        <Check className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => addSetRow(ex)}
+                  className="flex items-center gap-1 text-xs font-medium text-[#78716C] hover:text-[#1C1917]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Set
+                </button>
+                <input
+                  type="text"
+                  placeholder="Quick note..."
+                  value={notesMap[ex.id] || ""}
+                  onChange={(e) =>
+                    setNotesMap((prev) => ({
+                      ...prev,
+                      [ex.id]: e.target.value,
+                    }))
+                  }
+                  className="w-44 sm:w-64 rounded-lg border border-stone-200 bg-[#FAF9F6] px-2.5 py-1 text-xs text-[#1C1917] placeholder:text-stone-400 focus:border-[#1C1917] focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

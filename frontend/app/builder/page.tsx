@@ -283,7 +283,8 @@ export default function RoutineBuilderPage() {
   const handleSaveRoutine = async () => {
     if (!userId) {
       setToast({
-        message: "Sign in to save routines to Supabase.",
+        message:
+          "Sign in with your email to save and sync custom routines across devices.",
         tone: "error",
       });
       return;
@@ -349,8 +350,11 @@ export default function RoutineBuilderPage() {
         </div>
 
         {!userId && !loading && (
-          <div className="mb-6 rounded-2xl border border-amber-200 bg-[#FFFBEB] p-4 text-xs text-[#92400E]">
-            No active Supabase session detected. Sign in to load your saved exercise library and persist routines.
+          <div className="mb-6 rounded-2xl border border-stone-200 bg-white px-4 py-3 text-xs text-[#78716C] shadow-[0_1px_2px_rgba(28,25,23,0.03)]">
+            <span className="font-medium text-[#1C1917]">
+              Sign in with your email
+            </span>{" "}
+            to sync your workouts and routines across devices.
           </div>
         )}
 
@@ -442,7 +446,9 @@ export default function RoutineBuilderPage() {
                 </div>
               ) : filteredLibrary.length === 0 ? (
                 <p className="py-8 text-center text-xs text-[#78716C]">
-                  No matching exercises found.
+                  {!userId
+                    ? "Sign in to load your saved exercises."
+                    : "No matching exercises found."}
                 </p>
               ) : (
                 filteredLibrary.map((ex) => (
