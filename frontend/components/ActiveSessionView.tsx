@@ -13,7 +13,52 @@ import {
   Plus,
   PlayCircle,
   RefreshCw,
+  TrendingUp,
 } from "lucide-react";
+
+function parseTopTargetRep(repsStr: string): number | null {
+  const matches = repsStr.match(/\d+/g);
+  if (!matches || matches.length === 0) return null;
+  return Math.max(...matches.map((n) => parseInt(n, 10)));
+}
+
+function parseBestNumericWeight(
+  weightStr: string
+): { value: number; unit: string } | null {
+  const matches = [...weightStr.matchAll(/(\d+(?:\.\d+)?)\s*(kg|lbs?|)/gi)];
+  let best: { value: number; unit: string } | null = null;
+  for (const m of matches) {
+    const val = parseFloat(m[1]);
+    if (!Number.isFinite(val) || val <= 0) continue;
+    if (!best || val > best.value) {
+      best = { value: val, unit: (m[2] || "kg").toLowerCase() };
+    }
+  }
+  return best;
+}
+
+function computeOverloadNudge(
+  ex: Exercise
+): { label: string; nextWeight: string } | null {
+  if (!ex.last_log) return null;
+  const targetTop = parseTopTargetRep(ex.reps || "");
+  const loggedTop = parseTopTargetRep(ex.last_log.logged_reps || "");
+  const parsedWeight = parseBestNumericWeight(
+    ex.last_log.logged_weight || ""
+  );
+  if (!targetTop || !loggedTop || !parsedWeight) return null;
+  if (loggedTop < targetTop) return null;
+
+  const isLb = parsedWeight.unit.startsWith("lb");
+  const step = isLb ? 5 : 2.5;
+  const nextNum = Math.round((parsedWeight.value + step) * 10) / 10;
+  const unitLabel = isLb ? parsedWeight.unit : "kg";
+  const nextWeight = `${nextNum}${unitLabel}`;
+  return {
+    label: `Try ${nextWeight}`,
+    nextWeight,
+  };
+}
 
 export interface SetLogRow {
   setNumber: number;
@@ -151,18 +196,35 @@ export default function ActiveSessionView({
   const addSetRow = (ex: Exercise) => {
     setSetMap((prev) => {
       const rows = prev[ex.id] || [];
-      const last = rows[rows.length - 1];
+      const lastNonEmptyWeight =
+        [...rows].reverse().find((r) => r.weight.trim() !== "")?.weight || "";
+      const lastReps =
+        [...rows].reverse().find((r) => r.reps.trim() !== "")?.reps ||
+        ex.reps ||
+        "8-12";
       return {
         ...prev,
         [ex.id]: [
           ...rows,
           {
             setNumber: rows.length + 1,
-            weight: last?.weight || "",
-            reps: last?.reps || ex.reps || "8-12",
+            weight: lastNonEmptyWeight,
+            reps: lastReps,
             done: false,
           },
         ],
+      };
+    });
+  };
+
+  const applyOverloadTarget = (exId: string, nextWeight: string) => {
+    setSetMap((prev) => {
+      const rows = prev[exId] || [];
+      return {
+        ...prev,
+        [exId]: rows.map((row) =>
+          row.done ? row : { ...row, weight: nextWeight }
+        ),
       };
     });
   };
@@ -298,6 +360,23 @@ export default function ActiveSessionView({
                         {ex.last_log.logged_reps || "—"}
                       </span>
                     )}
+                    {(() => {
+                      const nudge = computeOverloadNudge(ex);
+                      if (!nudge) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyOverloadTarget(ex.id, nudge.nextWeight)
+                          }
+                          title="Tap to prefill unchecked sets with this target"
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-[#FFFBEB] px-2 py-0.5 font-mono font-medium text-[#92400E] hover:bg-amber-100/80 active:scale-[0.98] transition"
+                        >
+                          <TrendingUp className="h-3 w-3" />
+                          {nudge.label}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
 

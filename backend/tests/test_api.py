@@ -18,30 +18,56 @@ class RepVaultApiTests(unittest.TestCase):
         self.client = TestClient(main.app)
         main._token_cache.clear()
         main._rate_limit_buckets.clear()
+        main._guest_rate_limit_buckets.clear()
 
     def test_health_is_public(self):
         res = self.client.get("/health")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json(), {"status": "ok"})
 
-    def test_ai_routes_require_bearer_token(self):
-        res_url = self.client.post(
-            "/api/extract/url", json={"url": "https://www.instagram.com/reel/abc"}
+    @patch(
+        "main.resolve_youtube_tutorial",
+        return_value="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    )
+    @patch("main._extract_text_with_gemini_sync")
+    def test_guest_gets_one_free_extraction_and_swap_requires_auth(
+        self, mock_extract_text, _mock_yt
+    ):
+        mock_extract_text.return_value = main.ExtractedWorkout(
+            title="Quick Leg Day",
+            modality="Strength & Hypertrophy",
+            estimated_minutes=30,
+            exercises=[
+                main.ExerciseItem(
+                    name="Goblet Squat",
+                    modality="Strength & Hypertrophy",
+                    movement_pattern="Squat / Quad",
+                    equipment_required=["Dumbbells"],
+                    sets=3,
+                    reps="10",
+                    rest_seconds=60,
+                    form_cues=["Keep chest tall"],
+                )
+            ],
         )
-        self.assertEqual(res_url.status_code, 401)
 
-        res_img = self.client.post(
-            "/api/extract/image",
-            files={"file": ("test.png", b"\x89PNG\r\n\x1a\n1234", "image/png")},
-        )
-        self.assertEqual(res_img.status_code, 401)
-
-        res_text = self.client.post(
+        # First unauthenticated extraction succeeds as guest trial
+        r1 = self.client.post(
             "/api/extract/text",
-            json={"text": "Squats 3x10, Lunges 3x12"},
+            json={"text": "Goblet Squats 3x10, Lunges 3x12"},
+            headers={"X-Forwarded-For": "203.0.113.10"},
         )
-        self.assertEqual(res_text.status_code, 401)
+        self.assertEqual(r1.status_code, 200)
 
+        # Second unauthenticated extraction from same IP is blocked with 401
+        r2 = self.client.post(
+            "/api/extract/text",
+            json={"text": "Bench Press 3x10, Rows 3x12"},
+            headers={"X-Forwarded-For": "203.0.113.10"},
+        )
+        self.assertEqual(r2.status_code, 401)
+
+        # Smart Swap always requires authentication
         res_swap = self.client.post(
             "/api/swap",
             json={
@@ -60,6 +86,65 @@ class RepVaultApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(res_swap.status_code, 401)
+
+    @patch("main._verify_token_with_supabase", return_value="user-ig")
+    @patch(
+        "main.resolve_youtube_tutorial",
+        return_value="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    )
+    @patch("main._extract_text_with_gemini_sync")
+    @patch(
+        "main._fetch_instagram_via_apify_sync",
+        return_value=(
+            "Full Upper Body Session: 1. Dumbbell Bench Press 4x10 2. Pull-ups 4x8 3. Lateral Raises 3x15",
+            None,
+        ),
+    )
+    @patch(
+        "main._download_video_sync",
+        side_effect=main.yt_dlp.utils.DownloadError("Login required"),
+    )
+    @patch(
+        "main._extract_metadata_sync",
+        side_effect=main.yt_dlp.utils.DownloadError("Login required"),
+    )
+    def test_instagram_falls_back_to_apify_on_ytdlp_failure(
+        self,
+        _mock_meta,
+        _mock_dl,
+        mock_apify,
+        mock_extract_text,
+        _mock_yt,
+        _mock_verify,
+    ):
+        mock_extract_text.return_value = main.ExtractedWorkout(
+            title="Upper Body Session",
+            modality="Strength & Hypertrophy",
+            estimated_minutes=40,
+            exercises=[
+                main.ExerciseItem(
+                    name="Dumbbell Bench Press",
+                    modality="Strength & Hypertrophy",
+                    movement_pattern="Horizontal Push",
+                    equipment_required=["Dumbbells", "Bench"],
+                    sets=4,
+                    reps="10",
+                    rest_seconds=90,
+                    form_cues=["Control the eccentric"],
+                )
+            ],
+        )
+
+        with patch.dict(os.environ, {"APIFY_API_TOKEN": "test-apify-token"}):
+            res = self.client.post(
+                "/api/extract/url",
+                json={"url": "https://www.instagram.com/reel/DgTXkbSyXnQ/"},
+                headers={"Authorization": "Bearer valid-jwt"},
+            )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["title"], "Upper Body Session")
+        mock_apify.assert_called_once()
 
     @patch("main._verify_token_with_supabase", return_value="user-123")
     def test_extract_url_rejects_disallowed_hosts(self, _mock_verify):

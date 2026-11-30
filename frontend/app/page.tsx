@@ -173,11 +173,14 @@ export default function HomePage() {
           const res = await apiFetch("/api/extract/image", {
             method: "POST",
             body: formData,
+            allowGuest: true,
           });
           const data = await res.json();
           await saveWorkout(data);
           setToast({
-            message: "Workout extracted from shared screenshot.",
+            message: userId
+              ? "Workout extracted from shared screenshot."
+              : "Workout extracted! Sign in to save and sync across devices.",
             tone: "success",
           });
         } catch (err) {
@@ -206,12 +209,15 @@ export default function HomePage() {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ url: importUrl }),
+            allowGuest: true,
           });
           const data = await res.json();
           await saveWorkout({ ...data, source_url: importUrl });
           setUrlInput("");
           setToast({
-            message: "Workout extracted from shared link.",
+            message: userId
+              ? "Workout extracted from shared link."
+              : "Workout extracted! Sign in to save and sync across devices.",
             tone: "success",
           });
         } catch (err) {
@@ -226,7 +232,7 @@ export default function HomePage() {
         }
       })();
     }
-  }, [saveWorkout]);
+  }, [saveWorkout, userId]);
 
   const handleExtractUrl = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,13 +245,16 @@ export default function HomePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: urlInput }),
+        allowGuest: true,
       });
       const data = await res.json();
       await saveWorkout({ ...data, source_url: urlInput });
       setUrlInput("");
       setShowCaptionFallback(false);
       setToast({
-        message: "Workout added to your library.",
+        message: userId
+          ? "Workout added to your library."
+          : "Workout extracted! Sign in to save and sync across devices.",
         tone: "success",
       });
     } catch (err) {
@@ -275,6 +284,7 @@ export default function HomePage() {
           text: captionText,
           source_url: urlInput.trim() || null,
         }),
+        allowGuest: true,
       });
       const data = await res.json();
       await saveWorkout({
@@ -285,7 +295,9 @@ export default function HomePage() {
       setUrlInput("");
       setShowCaptionFallback(false);
       setToast({
-        message: "Workout extracted from caption.",
+        message: userId
+          ? "Workout extracted from caption."
+          : "Workout extracted! Sign in to save and sync across devices.",
         tone: "success",
       });
     } catch (err) {
@@ -314,11 +326,14 @@ export default function HomePage() {
       const res = await apiFetch("/api/extract/image", {
         method: "POST",
         body: formData,
+        allowGuest: true,
       });
       const data = await res.json();
       await saveWorkout({ ...data });
       setToast({
-        message: "Workout extracted from screenshot.",
+        message: userId
+          ? "Workout extracted from screenshot."
+          : "Workout extracted! Sign in to save and sync across devices.",
         tone: "success",
       });
     } catch (err) {
@@ -405,20 +420,68 @@ export default function HomePage() {
     ? workouts.find((w) => w.id === activeWorkoutId) ?? null
     : null;
 
-  const lastLoggedWorkout = useMemo(() => {
-    let best: { workout: Workout; completedAt: number } | null = null;
-    for (const w of workouts) {
+  const suggestedWorkout = useMemo(() => {
+    if (workouts.length === 0) return null;
+
+    const enriched = workouts.map((w) => {
+      let lastTrainedAt: number | null = null;
       for (const ex of w.exercises) {
         if (ex.last_log?.completed_at) {
           const ts = new Date(ex.last_log.completed_at).getTime();
-          if (!best || ts > best.completedAt) {
-            best = { workout: w, completedAt: ts };
+          if (lastTrainedAt === null || ts > lastTrainedAt) {
+            lastTrainedAt = ts;
           }
         }
       }
+      const gearReady =
+        w.exercises.length > 0 &&
+        w.exercises.every(
+          (ex) =>
+            getMissingGear(ex.equipment_required, availableEquipment).length === 0
+        );
+      return { workout: w, lastTrainedAt, gearReady };
+    });
+
+    const readyMatches = enriched.filter((item) => item.gearReady);
+    if (readyMatches.length > 0) {
+      readyMatches.sort((a, b) => {
+        if (a.lastTrainedAt === null && b.lastTrainedAt !== null) return -1;
+        if (a.lastTrainedAt !== null && b.lastTrainedAt === null) return 1;
+        if (a.lastTrainedAt === null && b.lastTrainedAt === null) return 0;
+        return (a.lastTrainedAt ?? 0) - (b.lastTrainedAt ?? 0);
+      });
+      const pick = readyMatches[0];
+      return {
+        badge: "Suggested Today",
+        workout: pick.workout,
+        subtitle: pick.lastTrainedAt
+          ? `Last trained ${new Date(pick.lastTrainedAt).toLocaleDateString(
+              undefined,
+              { month: "short", day: "numeric" }
+            )} · Matches your gear`
+          : `Matches your gear · ~${pick.workout.estimated_minutes} min`,
+      };
     }
-    return best;
-  }, [workouts]);
+
+    const logged = enriched
+      .filter((item) => item.lastTrainedAt !== null)
+      .sort((a, b) => (b.lastTrainedAt ?? 0) - (a.lastTrainedAt ?? 0));
+    if (logged.length > 0) {
+      const pick = logged[0];
+      return {
+        badge: "Repeat Last Workout",
+        workout: pick.workout,
+        subtitle: `Last trained ${new Date(
+          pick.lastTrainedAt!
+        ).toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+        })} · ${pick.workout.exercises.length} exercises`,
+      };
+    }
+
+    return null;
+  }, [workouts, availableEquipment]);
 
   const filteredWorkouts = workouts.filter(
     (w) =>
@@ -485,10 +548,11 @@ export default function HomePage() {
             {/* Sign-in & Guest Sync Banners */}
             {!loadingData && !userId && (
               <div className="mb-5 rounded-2xl border border-stone-200 bg-white px-4 py-3 text-xs text-[#78716C] shadow-[0_1px_2px_rgba(28,25,23,0.03)]">
+                Try{" "}
                 <span className="font-medium text-[#1C1917]">
-                  Sign in with your email
+                  1 free workout extraction
                 </span>{" "}
-                to run AI extraction, Smart Swap, and sync your workouts across devices.
+                below — or sign in with your email to unlock unlimited Smart Swap and sync across devices.
               </div>
             )}
 
@@ -701,31 +765,27 @@ export default function HomePage() {
               </section>
             </div>
 
-            {/* Repeat Last Workout Bar */}
-            {lastLoggedWorkout && (
+            {/* Suggested Today / Repeat Last Bar */}
+            {suggestedWorkout && (
               <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-[#ECFDF5]/80 px-4 py-3">
                 <div className="min-w-0">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[#047857]">
-                    Repeat Last Workout
+                    {suggestedWorkout.badge}
                   </span>
                   <p className="truncate text-sm font-bold text-[#1C1917]">
-                    {lastLoggedWorkout.workout.title}
+                    {suggestedWorkout.workout.title}
                   </p>
                   <p className="text-xs text-[#78716C]">
-                    Last trained{" "}
-                    {new Date(lastLoggedWorkout.completedAt).toLocaleDateString(
-                      undefined,
-                      { month: "short", day: "numeric" }
-                    )}{" "}
-                    · {lastLoggedWorkout.workout.exercises.length} exercises
+                    {suggestedWorkout.subtitle} ·{" "}
+                    {suggestedWorkout.workout.exercises.length} exercises
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActiveWorkoutId(lastLoggedWorkout.workout.id)}
+                  onClick={() => setActiveWorkoutId(suggestedWorkout.workout.id)}
                   className="shrink-0 rounded-xl bg-[#1C1917] px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800 active:scale-[0.98] transition"
                 >
-                  Start Again
+                  Start Session
                 </button>
               </div>
             )}

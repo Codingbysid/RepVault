@@ -461,7 +461,9 @@ export default function WorkoutHistoryPage() {
                     <span className="font-mono text-3xl font-bold tabular-nums text-[#1C1917]">
                       {activeDaysInRange}
                     </span>
-                    <span className="text-xs text-[#78716C]">days</span>
+                    <span className="text-xs text-[#78716C]">
+                      {activeDaysInRange === 1 ? "day" : "days"}
+                    </span>
                   </div>
                   <p className="mt-1 text-[11px] text-[#78716C]">
                     {logs.length === 0 ? (

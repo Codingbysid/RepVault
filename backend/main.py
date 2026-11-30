@@ -1,7 +1,10 @@
 import asyncio
+import base64
+import binascii
 import hashlib
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -13,7 +16,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 import requests
 import yt_dlp
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
 from google.genai import types
@@ -62,6 +65,8 @@ ALLOWED_IMAGE_MIME_TYPES = {
 
 RATE_LIMIT_REQUESTS = int(os.getenv("RATE_LIMIT_REQUESTS", "15"))
 RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "600"))
+GUEST_EXTRACT_LIMIT = int(os.getenv("GUEST_EXTRACT_LIMIT", "1"))
+GUEST_EXTRACT_WINDOW_SECONDS = int(os.getenv("GUEST_EXTRACT_WINDOW_SECONDS", "86400"))
 TOKEN_CACHE_TTL_SECONDS = 60
 
 _gemini_client: Optional[genai.Client] = None
@@ -69,6 +74,7 @@ _client_lock = threading.Lock()
 _token_cache: Dict[str, Tuple[str, float]] = {}
 _token_cache_lock = threading.Lock()
 _rate_limit_buckets: Dict[str, Deque[float]] = defaultdict(deque)
+_guest_rate_limit_buckets: Dict[str, Deque[float]] = defaultdict(deque)
 _rate_limit_lock = threading.Lock()
 
 
@@ -191,6 +197,44 @@ async def enforce_rate_limit(
         bucket.append(now)
 
     return user_id
+
+
+def _get_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").strip()
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first
+    return (request.client.host if request.client else None) or "unknown"
+
+
+async def enforce_extract_rate_limit(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+) -> str:
+    """Allow authenticated users normal quota, or 1 free guest extraction per IP."""
+    if authorization or os.getenv("ALLOW_UNAUTHENTICATED_DEV", "").lower() == "true":
+        user_id = await verify_supabase_user(authorization)
+        return await enforce_rate_limit(user_id)
+
+    client_ip = _get_client_ip(request)
+    now = time.monotonic()
+    cutoff = now - GUEST_EXTRACT_WINDOW_SECONDS
+
+    with _rate_limit_lock:
+        bucket = _guest_rate_limit_buckets[client_ip]
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+
+        if len(bucket) >= GUEST_EXTRACT_LIMIT:
+            raise HTTPException(
+                status_code=401,
+                detail="You've used your free guest extraction. Sign in or create a free account to extract more workouts.",
+            )
+
+        bucket.append(now)
+
+    return f"guest:{client_ip}"
 
 
 # --- Pydantic Schemas ---
@@ -353,8 +397,63 @@ Rules:
 """
 
 
-def _download_video_sync(url: str, tmpdir: str) -> Tuple[str, str, str]:
-    ydl_opts = {
+def _is_instagram_url(raw_url: str) -> bool:
+    host = (urllib.parse.urlparse(raw_url).hostname or "").lower().rstrip(".")
+    return host == "instagram.com" or host.endswith(".instagram.com") or host == "instagr.am" or host.endswith(".instagr.am")
+
+
+def _write_ig_cookiefile(tmpdir: str) -> Optional[str]:
+    b64_val = os.getenv("IG_COOKIES_B64", "").strip()
+    if not b64_val:
+        return None
+    try:
+        decoded = base64.b64decode(b64_val, validate=True)
+    except (binascii.Error, ValueError):
+        logger.warning("IG_COOKIES_B64 is not valid base64; ignoring")
+        return None
+    if not decoded.strip():
+        return None
+    cookie_path = os.path.join(tmpdir, "ig_cookies.txt")
+    with open(cookie_path, "wb") as f:
+        f.write(decoded)
+    return cookie_path
+
+
+_WORKOUT_HINT_RE = re.compile(
+    r"(\b\d+\s*[x×]\s*\d+|\bsets?\b|\breps?\b|\bsec(?:onds?)?\b|\bmin(?:utes?)?\b|\brounds?\b|\bworkout\b|\bsquat|\bpress|\bpull|\bcurl|\blunge|\bplank|\bdeadlift|\brow\b|\bpush-?up)",
+    re.IGNORECASE,
+)
+
+
+def _caption_has_workout_details(description: str) -> bool:
+    cleaned = (description or "").strip()
+    return len(cleaned) >= 80 and bool(_WORKOUT_HINT_RE.search(cleaned))
+
+
+def _extract_metadata_sync(
+    url: str, cookiefile: Optional[str] = None
+) -> Tuple[str, str, Optional[str]]:
+    ydl_opts: Dict[str, object] = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "skip_download": True,
+        "socket_timeout": 20,
+    }
+    if cookiefile:
+        ydl_opts["cookiefile"] = cookiefile
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+        description = (info or {}).get("description", "") or ""
+        title = (info or {}).get("title", "") or ""
+        thumbnail = (info or {}).get("thumbnail") or None
+    return title, description, thumbnail
+
+
+def _download_video_sync(
+    url: str, tmpdir: str, cookiefile: Optional[str] = None
+) -> Tuple[str, str, str]:
+    ydl_opts: Dict[str, object] = {
         "format": "mp4/best[height<=480]",
         "outtmpl": os.path.join(tmpdir, "video.%(ext)s"),
         "quiet": True,
@@ -363,12 +462,53 @@ def _download_video_sync(url: str, tmpdir: str) -> Tuple[str, str, str]:
         "max_filesize": MAX_VIDEO_BYTES,
         "socket_timeout": 30,
     }
+    if cookiefile:
+        ydl_opts["cookiefile"] = cookiefile
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
         description = info.get("description", "") or ""
         title = info.get("title", "") or ""
         video_path = ydl.prepare_filename(info)
     return video_path, title, description
+
+
+def _fetch_instagram_via_apify_sync(url: str) -> Tuple[str, Optional[str]]:
+    token = os.getenv("APIFY_API_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("APIFY_API_TOKEN is not configured")
+    actor_id = os.getenv("APIFY_IG_ACTOR_ID", "apify/instagram-scraper").strip()
+    actor_slug = actor_id.replace("/", "~")
+    endpoint = f"https://api.apify.com/v2/acts/{actor_slug}/run-sync-get-dataset-items"
+    resp = requests.post(
+        endpoint,
+        params={"token": token},
+        json={
+            "directUrls": [url],
+            "resultsType": "posts",
+            "resultsLimit": 1,
+        },
+        timeout=45,
+    )
+    resp.raise_for_status()
+    items = resp.json()
+    if not isinstance(items, list) or not items:
+        return "", None
+    item = items[0] if isinstance(items[0], dict) else {}
+    caption = (item.get("caption") or item.get("alt") or "").strip()
+    display_url = item.get("displayUrl") or None
+    if not display_url and isinstance(item.get("images"), list) and item["images"]:
+        display_url = item["images"][0]
+    return caption, display_url
+
+
+def _download_image_bytes_sync(image_url: str) -> Tuple[bytes, str]:
+    resp = requests.get(image_url, timeout=15)
+    resp.raise_for_status()
+    img_bytes = resp.content
+    if len(img_bytes) > MAX_IMAGE_BYTES:
+        raise ValueError("Remote image exceeds max size limit")
+    mime_type = validate_image_upload(resp.headers.get("content-type"), img_bytes)
+    return img_bytes, mime_type
 
 
 def _extract_video_with_gemini_sync(
@@ -398,13 +538,16 @@ def _extract_video_with_gemini_sync(
 
 
 def _extract_image_with_gemini_sync(
-    client: genai.Client, img_bytes: bytes, mime_type: str
+    client: genai.Client, img_bytes: bytes, mime_type: str, extra_caption: str = ""
 ) -> ExtractedWorkout:
+    prompt = EXTRACTION_PROMPT
+    if extra_caption.strip():
+        prompt = f"Post Caption:\n{extra_caption.strip()}\n\n{EXTRACTION_PROMPT}"
     response = client.models.generate_content(
         model=MODEL_ID,
         contents=[
             types.Part.from_bytes(data=img_bytes, mime_type=mime_type),
-            EXTRACTION_PROMPT,
+            prompt,
         ],
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -455,21 +598,83 @@ async def health():
 @app.post("/api/extract/url", response_model=ExtractedWorkout)
 async def extract_from_url(
     req: ExtractUrlRequest,
-    _user_id: str = Depends(enforce_rate_limit),
+    _user_id: str = Depends(enforce_extract_rate_limit),
 ):
-    """Extracts workout from an IG Reel, YouTube Short, or TikTok URL using yt-dlp + Gemini."""
+    """Extracts workout from an IG Reel/Post, YouTube Short, or TikTok URL."""
     clean_url = validate_media_url(req.url)
     client = get_gemini_client()
+    is_ig = _is_instagram_url(clean_url)
 
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            video_path, title, description = await asyncio.to_thread(
-                _download_video_sync, clean_url, tmpdir
-            )
-            parsed = await asyncio.to_thread(
-                _extract_video_with_gemini_sync, client, video_path, title, description
-            )
-            return await asyncio.to_thread(ensure_youtube_links, parsed)
+            cookiefile = _write_ig_cookiefile(tmpdir) if is_ig else None
+
+            if is_ig:
+                # Tier 1: Fetch Instagram metadata/caption first using cookies (zero video bytes)
+                try:
+                    title, description, _thumb = await asyncio.to_thread(
+                        _extract_metadata_sync, clean_url, cookiefile
+                    )
+                    if _caption_has_workout_details(description):
+                        caption_payload = (
+                            f"Source Title: {title}\n\n{description}".strip()
+                            if title
+                            else description.strip()
+                        )
+                        parsed = await asyncio.to_thread(
+                            _extract_text_with_gemini_sync, client, caption_payload
+                        )
+                        return await asyncio.to_thread(ensure_youtube_links, parsed)
+                except yt_dlp.utils.DownloadError:
+                    logger.info("IG metadata-first failed for %s; trying video/Apify", clean_url)
+                except Exception:
+                    logger.warning("IG metadata check failed for %s", clean_url, exc_info=True)
+
+            # Tier 2: Download video (with IG cookies when Instagram) and analyze with Gemini
+            try:
+                video_path, title, description = await asyncio.to_thread(
+                    _download_video_sync, clean_url, tmpdir, cookiefile
+                )
+                parsed = await asyncio.to_thread(
+                    _extract_video_with_gemini_sync, client, video_path, title, description
+                )
+                return await asyncio.to_thread(ensure_youtube_links, parsed)
+            except yt_dlp.utils.DownloadError:
+                if not is_ig or not os.getenv("APIFY_API_TOKEN", "").strip():
+                    raise
+                logger.info("yt-dlp failed for IG URL %s; falling back to Apify", clean_url)
+
+                # Tier 3: Apify instagram-scraper fallback
+                caption, display_url = await asyncio.to_thread(
+                    _fetch_instagram_via_apify_sync, clean_url
+                )
+                if _caption_has_workout_details(caption):
+                    parsed = await asyncio.to_thread(
+                        _extract_text_with_gemini_sync, client, caption
+                    )
+                    return await asyncio.to_thread(ensure_youtube_links, parsed)
+                if display_url:
+                    img_bytes, mime_type = await asyncio.to_thread(
+                        _download_image_bytes_sync, display_url
+                    )
+                    parsed = await asyncio.to_thread(
+                        _extract_image_with_gemini_sync,
+                        client,
+                        img_bytes,
+                        mime_type,
+                        caption,
+                    )
+                    return await asyncio.to_thread(ensure_youtube_links, parsed)
+                if len(caption) >= 15:
+                    parsed = await asyncio.to_thread(
+                        _extract_text_with_gemini_sync, client, caption
+                    )
+                    return await asyncio.to_thread(ensure_youtube_links, parsed)
+
+                raise HTTPException(
+                    status_code=422,
+                    detail="Could not extract workout content from that Instagram post. Try uploading a screenshot or pasting the caption.",
+                )
     except HTTPException:
         raise
     except yt_dlp.utils.DownloadError:
@@ -489,7 +694,7 @@ async def extract_from_url(
 @app.post("/api/extract/image", response_model=ExtractedWorkout)
 async def extract_from_image(
     file: UploadFile = File(...),
-    _user_id: str = Depends(enforce_rate_limit),
+    _user_id: str = Depends(enforce_extract_rate_limit),
 ):
     """Extracts workout from a screenshot or whiteboard photo."""
     img_bytes = await file.read(MAX_IMAGE_BYTES + 1)
@@ -514,7 +719,7 @@ async def extract_from_image(
 @app.post("/api/extract/text", response_model=ExtractedWorkout)
 async def extract_from_text(
     req: TextExtractRequest,
-    _user_id: str = Depends(enforce_rate_limit),
+    _user_id: str = Depends(enforce_extract_rate_limit),
 ):
     """Extracts workout from pasted caption or workout text."""
     caption = req.text.strip()

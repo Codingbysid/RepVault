@@ -195,6 +195,9 @@ export default function AuthButton() {
         open &&
         createPortal(
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={mode === "signin" ? "Sign In" : "Create Account"}
             onClick={(e) => {
               if (e.target === e.currentTarget) setOpen(false);
             }}

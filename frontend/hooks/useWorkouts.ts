@@ -102,6 +102,36 @@ function applyGuestLogs(workouts: Workout[]): {
   };
 }
 
+function summarizeLoggedWeight(
+  setsCompleted: { weight: string }[],
+  fallbackTarget?: string
+): string {
+  const weights = setsCompleted.map((s) => s.weight.trim()).filter(Boolean);
+  if (weights.length === 0) {
+    return fallbackTarget?.trim() || "";
+  }
+  const unique: string[] = [];
+  for (const w of weights) {
+    if (!unique.includes(w)) unique.push(w);
+  }
+  if (unique.length === 1) return unique[0];
+  if (unique.length <= 3) return unique.join(", ");
+
+  let bestWeight = unique[unique.length - 1];
+  let bestNum = -Infinity;
+  for (const w of unique) {
+    const m = w.match(/(\d+(?:\.\d+)?)/);
+    if (m) {
+      const val = parseFloat(m[1]);
+      if (val > bestNum) {
+        bestNum = val;
+        bestWeight = w;
+      }
+    }
+  }
+  return `${bestWeight} top`;
+}
+
 export function useWorkouts() {
   const [userId, setUserId] = useState<string | null>(null);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
@@ -428,8 +458,10 @@ export function useWorkouts() {
           setsCompleted.map((s) => s.reps).every((r) => r === lastSet.reps)
             ? lastSet.reps
             : setsCompleted.map((s) => s.reps).join(", ");
-        const loggedWeight =
-          lastSet.weight.trim() || exercise.weight_target || "";
+        const loggedWeight = summarizeLoggedWeight(
+          setsCompleted,
+          exercise.weight_target
+        );
 
         return {
           exerciseId: exercise.id,

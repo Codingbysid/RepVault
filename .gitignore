@@ -1,7 +1,9 @@
-# Environments
+# Environments & Secrets
 .env
 .env.local
 .env.*.local
+*cookies*.txt
+cookies.txt
 
 # Python
 backend/venv/
