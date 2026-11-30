@@ -666,18 +666,30 @@ async def extract_from_url(
                 logger.info("yt-dlp failed for IG URL %s; falling back to Apify", clean_url)
 
                 # Tier 3: Apify instagram-scraper fallback
-                caption, display_url = await asyncio.to_thread(
-                    _fetch_instagram_via_apify_sync, clean_url
+                apify_fail = HTTPException(
+                    status_code=422,
+                    detail="Could not extract workout content from that Instagram post. Try uploading a screenshot or pasting the caption.",
                 )
+                try:
+                    caption, display_url = await asyncio.to_thread(
+                        _fetch_instagram_via_apify_sync, clean_url
+                    )
+                except (requests.RequestException, ValueError, RuntimeError):
+                    logger.warning("Apify fallback failed for %s", clean_url, exc_info=True)
+                    raise apify_fail
                 if _caption_has_workout_details(caption):
                     parsed = await asyncio.to_thread(
                         _extract_text_with_gemini_sync, client, caption
                     )
                     return await asyncio.to_thread(ensure_youtube_links, parsed)
                 if display_url:
-                    img_bytes, mime_type = await asyncio.to_thread(
-                        _download_image_bytes_sync, display_url
-                    )
+                    try:
+                        img_bytes, mime_type = await asyncio.to_thread(
+                            _download_image_bytes_sync, display_url
+                        )
+                    except (requests.RequestException, ValueError, HTTPException):
+                        logger.warning("Apify image fetch failed for %s", clean_url, exc_info=True)
+                        raise apify_fail
                     parsed = await asyncio.to_thread(
                         _extract_image_with_gemini_sync,
                         client,
