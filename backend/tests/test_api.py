@@ -36,6 +36,12 @@ class RepVaultApiTests(unittest.TestCase):
         )
         self.assertEqual(res_img.status_code, 401)
 
+        res_text = self.client.post(
+            "/api/extract/text",
+            json={"text": "Squats 3x10, Lunges 3x12"},
+        )
+        self.assertEqual(res_text.status_code, 401)
+
         res_swap = self.client.post(
             "/api/swap",
             json={
@@ -97,6 +103,15 @@ class RepVaultApiTests(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(res_size.status_code, 413)
+
+    @patch("main._verify_token_with_supabase", return_value="user-text")
+    def test_extract_text_validates_length(self, _mock_verify):
+        res = self.client.post(
+            "/api/extract/text",
+            json={"text": "short"},
+            headers={"Authorization": "Bearer valid-jwt"},
+        )
+        self.assertEqual(res.status_code, 400)
 
     @patch("main._verify_token_with_supabase", return_value="user-rate")
     @patch(

@@ -1,6 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 import {
   Exercise,
   Workout,
@@ -58,6 +64,10 @@ export default function HomePage() {
   const [urlInput, setUrlInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [extractStage, setExtractStage] = useState<string | null>(null);
+  const [failedUrlError, setFailedUrlError] = useState<string | null>(null);
+  const [showCaptionFallback, setShowCaptionFallback] = useState(false);
+  const [captionText, setCaptionText] = useState("");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedModality, setSelectedModality] = useState("All");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [activeWorkoutId, setActiveWorkoutId] = useState<string | null>(null);
@@ -222,6 +232,7 @@ export default function HomePage() {
     e.preventDefault();
     if (!urlInput.trim()) return;
     setLoading(true);
+    setFailedUrlError(null);
     const stopStages = startStageProgress(URL_EXTRACTION_STAGES);
     try {
       const res = await apiFetch("/api/extract/url", {
@@ -232,17 +243,61 @@ export default function HomePage() {
       const data = await res.json();
       await saveWorkout({ ...data, source_url: urlInput });
       setUrlInput("");
+      setShowCaptionFallback(false);
       setToast({
         message: "Workout added to your library.",
         tone: "success",
       });
     } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Error extracting URL";
+      setFailedUrlError(msg);
       setToast({
-        message: err instanceof Error ? err.message : "Error extracting URL",
+        message: msg,
         tone: "error",
       });
     } finally {
       stopStages();
+      setLoading(false);
+    }
+  };
+
+  const handleExtractCaption = async () => {
+    if (!captionText.trim()) return;
+    setLoading(true);
+    setExtractStage("Analyzing caption text...");
+    setFailedUrlError(null);
+    try {
+      const res = await apiFetch("/api/extract/text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: captionText,
+          source_url: urlInput.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      await saveWorkout({
+        ...data,
+        source_url: urlInput.trim() || undefined,
+      });
+      setCaptionText("");
+      setUrlInput("");
+      setShowCaptionFallback(false);
+      setToast({
+        message: "Workout extracted from caption.",
+        tone: "success",
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Caption extraction failed";
+      setFailedUrlError(msg);
+      setToast({
+        message: msg,
+        tone: "error",
+      });
+    } finally {
+      setExtractStage(null);
       setLoading(false);
     }
   };
@@ -349,6 +404,21 @@ export default function HomePage() {
   const activeWorkout = activeWorkoutId
     ? workouts.find((w) => w.id === activeWorkoutId) ?? null
     : null;
+
+  const lastLoggedWorkout = useMemo(() => {
+    let best: { workout: Workout; completedAt: number } | null = null;
+    for (const w of workouts) {
+      for (const ex of w.exercises) {
+        if (ex.last_log?.completed_at) {
+          const ts = new Date(ex.last_log.completed_at).getTime();
+          if (!best || ts > best.completedAt) {
+            best = { workout: w, completedAt: ts };
+          }
+        }
+      }
+    }
+    return best;
+  }, [workouts]);
 
   const filteredWorkouts = workouts.filter(
     (w) =>
@@ -486,6 +556,7 @@ export default function HomePage() {
                   <Upload className="h-4 w-4 text-[#78716C]" />
                   Screenshot
                   <input
+                    ref={fileInputRef}
                     type="file"
                     accept="image/*"
                     onChange={handleImageUpload}
@@ -493,6 +564,65 @@ export default function HomePage() {
                   />
                 </label>
               </form>
+
+              {failedUrlError && (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/90 p-3 text-xs text-amber-900 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-medium">
+                      Couldn&apos;t pull that link automatically ({failedUrlError}).
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFailedUrlError(null);
+                        setShowCaptionFallback(false);
+                      }}
+                      className="text-amber-700 hover:text-amber-950"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="rounded-lg bg-[#1C1917] px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 active:scale-[0.98] transition"
+                    >
+                      Upload Screenshot Instead
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCaptionFallback((v) => !v)}
+                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100/60 active:scale-[0.98] transition"
+                    >
+                      {showCaptionFallback
+                        ? "Hide Caption Box"
+                        : "Paste Caption Text"}
+                    </button>
+                  </div>
+
+                  {showCaptionFallback && (
+                    <div className="space-y-2 pt-1">
+                      <textarea
+                        rows={4}
+                        value={captionText}
+                        onChange={(e) => setCaptionText(e.target.value)}
+                        placeholder="Paste the Instagram caption or workout list here..."
+                        className="w-full rounded-xl border border-amber-200 bg-white p-2.5 text-xs text-[#1C1917] focus:border-[#1C1917] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={loading || captionText.trim().length < 10}
+                        onClick={handleExtractCaption}
+                        className="rounded-xl bg-[#1C1917] px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-40"
+                      >
+                        Extract from Caption
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* Mobile Collapsible Filters & Gear Toggle */}
@@ -570,6 +700,35 @@ export default function HomePage() {
                 ))}
               </section>
             </div>
+
+            {/* Repeat Last Workout Bar */}
+            {lastLoggedWorkout && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-[#ECFDF5]/80 px-4 py-3">
+                <div className="min-w-0">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#047857]">
+                    Repeat Last Workout
+                  </span>
+                  <p className="truncate text-sm font-bold text-[#1C1917]">
+                    {lastLoggedWorkout.workout.title}
+                  </p>
+                  <p className="text-xs text-[#78716C]">
+                    Last trained{" "}
+                    {new Date(lastLoggedWorkout.completedAt).toLocaleDateString(
+                      undefined,
+                      { month: "short", day: "numeric" }
+                    )}{" "}
+                    · {lastLoggedWorkout.workout.exercises.length} exercises
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveWorkoutId(lastLoggedWorkout.workout.id)}
+                  className="shrink-0 rounded-xl bg-[#1C1917] px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800 active:scale-[0.98] transition"
+                >
+                  Start Again
+                </button>
+              </div>
+            )}
 
             {/* Collapsible Workout Summary Cards */}
             <section className="space-y-4">

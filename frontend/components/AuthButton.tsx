@@ -1,11 +1,16 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { supabase } from "@/lib/supabase";
 import { User } from "@supabase/supabase-js";
 import { LogIn, LogOut, UserPlus, X, Loader2 } from "lucide-react";
 
 type AuthMode = "signin" | "signup";
+
+const emptySubscribe = () => () => {};
+const getIsClient = () => true;
+const getIsServer = () => false;
 
 function getDisplayName(user: User | null): string {
   if (!user) return "";
@@ -19,6 +24,11 @@ function getDisplayName(user: User | null): string {
 export default function AuthButton() {
   const [user, setUser] = useState<User | null>(null);
   const [open, setOpen] = useState(false);
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    getIsClient,
+    getIsServer
+  );
   const [mode, setMode] = useState<AuthMode>("signin");
 
   const [name, setName] = useState("");
@@ -48,6 +58,15 @@ export default function AuthButton() {
 
     return () => subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
 
   const resetFormState = (nextMode: AuthMode) => {
     setMode(nextMode);
@@ -172,153 +191,161 @@ export default function AuthButton() {
         Sign In
       </button>
 
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="relative w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-6 shadow-xl">
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="absolute right-4 top-4 rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-              aria-label="Close"
-            >
-              <X className="h-4 w-4" />
-            </button>
-
-            <h2 className="text-base font-bold text-[#1C1917]">
-              {mode === "signin"
-                ? "Welcome back to RepVault"
-                : "Create your RepVault account"}
-            </h2>
-            <p className="mt-1 text-xs text-stone-500">
-              {mode === "signin"
-                ? "Sign in with your email and password to access your workouts."
-                : "Create an account with your name, email, and password."}
-            </p>
-
-            {/* Mode Switcher */}
-            <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-[#FAF9F6] p-1 border border-stone-200">
+      {isClient &&
+        open &&
+        createPortal(
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setOpen(false);
+            }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          >
+            <div className="relative max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-stone-200 bg-white p-6 shadow-xl">
               <button
                 type="button"
-                onClick={() => resetFormState("signin")}
-                className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                  mode === "signin"
-                    ? "bg-[#1C1917] text-white shadow-2xs"
-                    : "text-stone-600 hover:text-[#1C1917]"
-                }`}
+                onClick={() => setOpen(false)}
+                className="absolute right-4 top-4 rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+                aria-label="Close"
               >
-                Sign In
+                <X className="h-4 w-4" />
               </button>
-              <button
-                type="button"
-                onClick={() => resetFormState("signup")}
-                className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                  mode === "signup"
-                    ? "bg-[#1C1917] text-white shadow-2xs"
-                    : "text-stone-600 hover:text-[#1C1917]"
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
 
-            <form onSubmit={handleSubmit} className="mt-4 space-y-3 text-xs">
-              {mode === "signup" && (
+              <h2 className="text-base font-bold text-[#1C1917]">
+                {mode === "signin"
+                  ? "Welcome back to RepVault"
+                  : "Create your RepVault account"}
+              </h2>
+              <p className="mt-1 text-xs text-stone-500">
+                {mode === "signin"
+                  ? "Sign in with your email and password to access your workouts."
+                  : "Create an account with your name, email, and password."}
+              </p>
+
+              {/* Mode Switcher */}
+              <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-[#FAF9F6] p-1 border border-stone-200">
+                <button
+                  type="button"
+                  onClick={() => resetFormState("signin")}
+                  className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                    mode === "signin"
+                      ? "bg-[#1C1917] text-white shadow-2xs"
+                      : "text-stone-600 hover:text-[#1C1917]"
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => resetFormState("signup")}
+                  className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                    mode === "signup"
+                      ? "bg-[#1C1917] text-white shadow-2xs"
+                      : "text-stone-600 hover:text-[#1C1917]"
+                  }`}
+                >
+                  Create Account
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmit} className="mt-4 space-y-3 text-xs">
+                {mode === "signup" && (
+                  <label className="flex flex-col gap-1">
+                    <span className="font-medium text-stone-700">Full Name</span>
+                    <input
+                      type="text"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Your name"
+                      autoComplete="name"
+                      className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
+                    />
+                  </label>
+                )}
+
                 <label className="flex flex-col gap-1">
-                  <span className="font-medium text-stone-700">Full Name</span>
+                  <span className="font-medium text-stone-700">Email</span>
                   <input
-                    type="text"
+                    type="email"
                     required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Your name"
-                    autoComplete="name"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
                     className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
                   />
                 </label>
-              )}
 
-              <label className="flex flex-col gap-1">
-                <span className="font-medium text-stone-700">Email</span>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  autoComplete="email"
-                  className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="font-medium text-stone-700">Password</span>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={
-                    mode === "signup" ? "At least 6 characters" : "Your password"
-                  }
-                  autoComplete={
-                    mode === "signup" ? "new-password" : "current-password"
-                  }
-                  className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
-                />
-              </label>
-
-              {mode === "signup" && (
                 <label className="flex flex-col gap-1">
-                  <span className="font-medium text-stone-700">
-                    Confirm Password
-                  </span>
+                  <span className="font-medium text-stone-700">Password</span>
                   <input
                     type="password"
                     required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter password"
-                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={
+                      mode === "signup" ? "At least 6 characters" : "Your password"
+                    }
+                    autoComplete={
+                      mode === "signup" ? "new-password" : "current-password"
+                    }
                     className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
                   />
                 </label>
-              )}
 
-              {error && (
-                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                  {error}
-                </p>
-              )}
-
-              {infoMessage && (
-                <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-                  {infoMessage}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-[#1C1917] py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50 active:scale-[0.98] transition"
-              >
-                {submitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : mode === "signup" ? (
-                  <>
-                    <UserPlus className="h-4 w-4" />
-                    Create Account
-                  </>
-                ) : (
-                  <>
-                    <LogIn className="h-4 w-4" />
-                    Sign In
-                  </>
+                {mode === "signup" && (
+                  <label className="flex flex-col gap-1">
+                    <span className="font-medium text-stone-700">
+                      Confirm Password
+                    </span>
+                    <input
+                      type="password"
+                      required
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password"
+                      autoComplete="new-password"
+                      className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
+                    />
+                  </label>
                 )}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+
+                {error && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    {error}
+                  </p>
+                )}
+
+                {infoMessage && (
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                    {infoMessage}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-[#1C1917] py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50 active:scale-[0.98] transition"
+                >
+                  {submitting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : mode === "signup" ? (
+                    <>
+                      <UserPlus className="h-4 w-4" />
+                      Create Account
+                    </>
+                  ) : (
+                    <>
+                      <LogIn className="h-4 w-4" />
+                      Sign In
+                    </>
+                  )}
+                </button>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 }

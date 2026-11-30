@@ -70,39 +70,69 @@ export default function ActiveSessionView({
   const [finishing, setFinishing] = useState(false);
   const [swappingId, setSwappingId] = useState<string | null>(null);
 
-  // Single shared rest timer for the active set
-  const [restSeconds, setRestSeconds] = useState(0);
-  const [restRunning, setRestRunning] = useState(false);
+  // Single shared drift-free rest timer using target endTimestamp
+  const [restEndAt, setRestEndAt] = useState<number | null>(null);
+  const [pausedRemaining, setPausedRemaining] = useState<number>(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [restLabel, setRestLabel] = useState<string>("");
 
+  const restRunning = restEndAt !== null;
+  const restSeconds = restEndAt
+    ? Math.max(0, Math.ceil((restEndAt - nowMs) / 1000))
+    : pausedRemaining;
+
   useEffect(() => {
-    if (!restRunning) return;
+    if (!restEndAt) return;
     const id = setInterval(() => {
-      setRestSeconds((prev) => {
-        if (prev <= 1) {
-          clearInterval(id);
-          setRestRunning(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= restEndAt) {
+        setRestEndAt(null);
+        setPausedRemaining(0);
+      }
+    }, 250);
     return () => clearInterval(id);
-  }, [restRunning]);
+  }, [restEndAt]);
+
+  const startRest = (seconds: number, label: string) => {
+    const start = Date.now();
+    setNowMs(start);
+    setPausedRemaining(0);
+    setRestLabel(label);
+    setRestEndAt(start + seconds * 1000);
+  };
+
+  const toggleRestPause = () => {
+    if (restEndAt) {
+      const remaining = Math.max(0, Math.ceil((restEndAt - Date.now()) / 1000));
+      setPausedRemaining(remaining);
+      setRestEndAt(null);
+    } else if (pausedRemaining > 0) {
+      const start = Date.now();
+      setNowMs(start);
+      setRestEndAt(start + pausedRemaining * 1000);
+    }
+  };
+
+  const resetRest = () => {
+    setRestEndAt(null);
+    setPausedRemaining(0);
+    setRestLabel("");
+  };
 
   const toggleSetDone = (ex: Exercise, setIdx: number) => {
+    const currentRows = setMap[ex.id] || [];
+    const nextDone = !currentRows[setIdx]?.done;
+
     setSetMap((prev) => {
       const rows = [...(prev[ex.id] || [])];
-      const nextDone = !rows[setIdx].done;
       rows[setIdx] = { ...rows[setIdx], done: nextDone };
-
-      if (nextDone) {
-        setRestSeconds(ex.rest_seconds || 60);
-        setRestLabel(`${ex.name} · Set ${setIdx + 1}`);
-        setRestRunning(true);
-      }
       return { ...prev, [ex.id]: rows };
     });
+
+    if (nextDone) {
+      startRest(ex.rest_seconds || 60, `${ex.name} · Set ${setIdx + 1}`);
+    }
   };
 
   const updateSetField = (
@@ -209,7 +239,7 @@ export default function ActiveSessionView({
               </span>
               <button
                 type="button"
-                onClick={() => setRestRunning((r) => !r)}
+                onClick={toggleRestPause}
                 className="p-0.5 hover:text-emerald-950"
                 aria-label="Toggle rest timer"
               >
@@ -221,10 +251,7 @@ export default function ActiveSessionView({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setRestRunning(false);
-                  setRestSeconds(0);
-                }}
+                onClick={resetRest}
                 className="p-0.5 hover:text-emerald-950"
                 aria-label="Reset rest timer"
               >

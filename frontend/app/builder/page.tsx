@@ -374,9 +374,9 @@ export default function RoutineBuilderPage() {
           </div>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-12 items-start">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
           {/* Left Column: 01 Saved Exercise Library */}
-          <section className="lg:col-span-5 flex flex-col gap-3.5 rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+          <section className="lg:col-span-5 min-w-0 flex flex-col gap-3.5 rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#78716C]">
@@ -509,7 +509,7 @@ export default function RoutineBuilderPage() {
           </section>
 
           {/* Right Column: 02 Assemble Routine */}
-          <section className="lg:col-span-7 flex flex-col gap-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+          <section className="lg:col-span-7 min-w-0 flex flex-col gap-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div className="flex items-center gap-2.5">
               <span className="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#78716C]">
                 02

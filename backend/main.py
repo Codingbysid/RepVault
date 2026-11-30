@@ -223,6 +223,11 @@ class ExtractUrlRequest(BaseModel):
     url: str
 
 
+class TextExtractRequest(BaseModel):
+    text: str
+    source_url: Optional[str] = None
+
+
 class SwapRequest(BaseModel):
     exercise: ExerciseItem
     available_equipment: List[str]
@@ -406,6 +411,24 @@ def _extract_image_with_gemini_sync(
     return ExtractedWorkout.model_validate_json(response.text)
 
 
+def _extract_text_with_gemini_sync(
+    client: genai.Client, caption: str
+) -> ExtractedWorkout:
+    response = client.models.generate_content(
+        model=MODEL_ID,
+        contents=[
+            EXTRACTION_PROMPT,
+            f"Extract the structured workout from this caption / text:\n\n{caption}",
+        ],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=ExtractedWorkout,
+            temperature=0.2,
+        ),
+    )
+    return ExtractedWorkout.model_validate_json(response.text)
+
+
 def _swap_with_gemini_sync(client: genai.Client, prompt: str) -> ExerciseItem:
     response = client.models.generate_content(
         model=MODEL_ID,
@@ -482,6 +505,40 @@ async def extract_from_image(
         raise HTTPException(
             status_code=500,
             detail="Image extraction failed. Please try again.",
+        )
+
+
+@app.post("/api/extract/text", response_model=ExtractedWorkout)
+async def extract_from_text(
+    req: TextExtractRequest,
+    _user_id: str = Depends(enforce_rate_limit),
+):
+    """Extracts workout from pasted caption or workout text."""
+    caption = req.text.strip()
+    if len(caption) < 10:
+        raise HTTPException(
+            status_code=400,
+            detail="Please paste more workout text or caption details.",
+        )
+    if len(caption) > 10000:
+        raise HTTPException(
+            status_code=400,
+            detail="Caption text is too long (max 10,000 characters).",
+        )
+
+    client = get_gemini_client()
+    try:
+        parsed = await asyncio.to_thread(
+            _extract_text_with_gemini_sync, client, caption
+        )
+        return await asyncio.to_thread(ensure_youtube_links, parsed)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Text extraction failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Text extraction failed. Please try again.",
         )
 
 
