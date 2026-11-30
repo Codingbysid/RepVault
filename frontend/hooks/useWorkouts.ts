@@ -1,16 +1,56 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/lib/supabase";
+import { fetchUserEquipment } from "@/lib/equipment";
+import { insertWorkoutWithExercises, NewWorkoutInput } from "@/lib/workouts-db";
 import { Exercise, ExerciseLastLog, Workout } from "@/types/workout";
 
-const DEFAULT_ACTIVE_EQUIPMENT = [
-  "Bodyweight",
-  "Dumbbells",
-  "Barbell",
-  "Bench",
-  "Pull-up Bar",
-];
+const DEFAULT_ACTIVE_EQUIPMENT = ["Bodyweight"];
+const GUEST_WORKOUTS_KEY = "repvault_guest_workouts";
+const SESSION_DRAFTS_KEY = "repvault_session_drafts";
+
+interface SessionDraft {
+  completed?: boolean;
+  session_notes?: string;
+}
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocalJson<T>(key: string, value: T): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function applySessionDrafts(workouts: Workout[]): Workout[] {
+  const drafts = readLocalJson<Record<string, SessionDraft>>(SESSION_DRAFTS_KEY, {});
+  if (Object.keys(drafts).length === 0) return workouts;
+  return workouts.map((w) => ({
+    ...w,
+    exercises: w.exercises.map((ex) => {
+      const draft = drafts[ex.id];
+      return draft
+        ? {
+            ...ex,
+            completed: draft.completed ?? ex.completed,
+            session_notes: draft.session_notes ?? ex.session_notes,
+          }
+        : ex;
+    }),
+  }));
+}
 
 export function useWorkouts() {
   const [userId, setUserId] = useState<string | null>(null);
@@ -19,63 +59,82 @@ export function useWorkouts() {
     DEFAULT_ACTIVE_EQUIPMENT
   );
   const [loadingData, setLoadingData] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [pendingGuestWorkouts, setPendingGuestWorkouts] = useState<Workout[]>([]);
 
-  // 1. Initial load: auth check + fetch workouts & equipment
+  const workoutsRef = useRef<Workout[]>(workouts);
+  useEffect(() => {
+    workoutsRef.current = workouts;
+  }, [workouts]);
+
+  const clearSyncError = useCallback(() => setSyncError(null), []);
+
+  // 1. Initial load: auth check + fetch workouts, equipment, and latest logs
   useEffect(() => {
     let mounted = true;
 
     async function init() {
       setLoadingData(true);
+      setSyncError(null);
+
       const {
         data: { user },
       } = await supabase.auth.getUser();
 
       if (!mounted) return;
+
+      const guestWorkouts = readLocalJson<Workout[]>(GUEST_WORKOUTS_KEY, []);
+
       if (!user) {
         setUserId(null);
+        setWorkouts(applySessionDrafts(guestWorkouts));
+        setPendingGuestWorkouts([]);
+        setAvailableEquipment(DEFAULT_ACTIVE_EQUIPMENT);
         setLoadingData(false);
         return;
       }
 
       setUserId(user.id);
+      setPendingGuestWorkouts(guestWorkouts);
 
-      const [workoutsRes, equipmentRes, logsRes] = await Promise.all([
-        supabase
-          .from("workouts")
-          .select("*, exercises(*)")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("user_equipment")
-          .select("equipment_name, is_available")
-          .eq("user_id", user.id)
-          .eq("is_available", true),
-        supabase
-          .from("exercise_logs")
-          .select("exercise_id, logged_sets, logged_reps, logged_weight, completed_at")
-          .eq("user_id", user.id)
-          .order("completed_at", { ascending: false }),
-      ]);
+      try {
+        const [workoutsRes, equipmentList, logsRes] = await Promise.all([
+          supabase
+            .from("workouts")
+            .select("*, exercises(*)")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: false }),
+          fetchUserEquipment(user.id),
+          supabase
+            .from("exercise_logs")
+            .select(
+              "exercise_id, logged_sets, logged_reps, logged_weight, completed_at"
+            )
+            .eq("user_id", user.id)
+            .order("completed_at", { ascending: false }),
+        ]);
 
-      if (!mounted) return;
+        if (!mounted) return;
 
-      // Keep only the most recent log per exercise_id
-      const latestLogByExercise = new Map<string, ExerciseLastLog>();
-      if (!logsRes.error && logsRes.data) {
-        for (const row of logsRes.data) {
-          if (!latestLogByExercise.has(row.exercise_id)) {
-            latestLogByExercise.set(row.exercise_id, {
-              logged_sets: row.logged_sets,
-              logged_reps: row.logged_reps,
-              logged_weight: row.logged_weight,
-              completed_at: row.completed_at,
-            });
+        if (workoutsRes.error) {
+          throw new Error(workoutsRes.error.message);
+        }
+
+        const latestLogByExercise = new Map<string, ExerciseLastLog>();
+        if (!logsRes.error && logsRes.data) {
+          for (const row of logsRes.data) {
+            if (!latestLogByExercise.has(row.exercise_id)) {
+              latestLogByExercise.set(row.exercise_id, {
+                logged_sets: row.logged_sets,
+                logged_reps: row.logged_reps,
+                logged_weight: row.logged_weight,
+                completed_at: row.completed_at,
+              });
+            }
           }
         }
-      }
 
-      if (!workoutsRes.error && workoutsRes.data) {
-        const formatted: Workout[] = workoutsRes.data.map((w) => ({
+        const formatted: Workout[] = (workoutsRes.data || []).map((w) => ({
           id: w.id,
           title: w.title,
           modality: w.modality,
@@ -91,14 +150,18 @@ export function useWorkouts() {
               last_log: latestLogByExercise.get(ex.id) ?? null,
             })),
         }));
-        setWorkouts(formatted);
-      }
 
-      if (!equipmentRes.error && equipmentRes.data && equipmentRes.data.length > 0) {
-        setAvailableEquipment(equipmentRes.data.map((e) => e.equipment_name));
+        setWorkouts(applySessionDrafts(formatted));
+        setAvailableEquipment(equipmentList);
+      } catch (err) {
+        if (mounted) {
+          setSyncError(
+            err instanceof Error ? err.message : "Failed to load your library."
+          );
+        }
+      } finally {
+        if (mounted) setLoadingData(false);
       }
-
-      setLoadingData(false);
     }
 
     init();
@@ -106,7 +169,15 @@ export function useWorkouts() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) init();
+      if (session?.user) {
+        init();
+      } else {
+        setUserId(null);
+        const guestWorkouts = readLocalJson<Workout[]>(GUEST_WORKOUTS_KEY, []);
+        setWorkouts(applySessionDrafts(guestWorkouts));
+        setPendingGuestWorkouts([]);
+        setAvailableEquipment(DEFAULT_ACTIVE_EQUIPMENT);
+      }
     });
 
     return () => {
@@ -117,12 +188,9 @@ export function useWorkouts() {
 
   // 2. Save a newly extracted workout + its exercises
   const saveWorkout = useCallback(
-    async (
-      extracted: Omit<Workout, "id" | "exercises"> & {
-        exercises: Omit<Exercise, "id">[];
-      }
-    ) => {
-      // Local-only fallback if user is not signed in yet
+    async (extracted: NewWorkoutInput) => {
+      setSyncError(null);
+
       if (!userId) {
         const localWorkout: Workout = {
           id: crypto.randomUUID(),
@@ -130,71 +198,76 @@ export function useWorkouts() {
           exercises: extracted.exercises.map((ex) => ({
             ...ex,
             id: crypto.randomUUID(),
+            last_log: null,
           })),
         };
-        setWorkouts((prev) => [localWorkout, ...prev]);
+        setWorkouts((prev) => {
+          const next = [localWorkout, ...prev];
+          writeLocalJson(GUEST_WORKOUTS_KEY, next);
+          return next;
+        });
         return localWorkout;
       }
 
-      const { data: workoutRow, error: wErr } = await supabase
-        .from("workouts")
-        .insert({
-          user_id: userId,
-          title: extracted.title,
-          source_url: extracted.source_url ?? null,
-          modality: extracted.modality,
-          estimated_minutes: extracted.estimated_minutes,
-        })
-        .select()
-        .single();
-
-      if (wErr || !workoutRow) throw new Error(wErr?.message || "Failed to save workout");
-
-      const exercisePayloads = extracted.exercises.map((ex, idx) => ({
-        user_id: userId,
-        workout_id: workoutRow.id,
-        name: ex.name,
-        modality: ex.modality,
-        movement_pattern: ex.movement_pattern,
-        equipment_required: ex.equipment_required,
-        sets: ex.sets,
-        reps: ex.reps,
-        weight_target: ex.weight_target ?? "",
-        rest_seconds: ex.rest_seconds,
-        rpe: ex.rpe ?? "",
-        form_cues: ex.form_cues,
-        youtube_url: ex.youtube_url,
-        sort_order: idx,
-      }));
-
-      const { data: exerciseRows, error: eErr } = await supabase
-        .from("exercises")
-        .insert(exercisePayloads)
-        .select();
-
-      if (eErr || !exerciseRows) throw new Error(eErr?.message || "Failed to save exercises");
-
-      const savedWorkout: Workout = {
-        id: workoutRow.id,
-        title: workoutRow.title,
-        source_url: workoutRow.source_url,
-        modality: workoutRow.modality,
-        estimated_minutes: workoutRow.estimated_minutes,
-        exercises: exerciseRows,
-      };
-
+      const savedWorkout = await insertWorkoutWithExercises(userId, extracted);
       setWorkouts((prev) => [savedWorkout, ...prev]);
       return savedWorkout;
     },
     [userId]
   );
 
-  // 3. Update an exercise (sets, reps, weight, YouTube URL, or swapped movement)
-  const updateExercise = useCallback(
-    async (workoutId: string, updated: Exercise) => {
-      // Optimistic UI update
-      setWorkouts((prev) =>
-        prev.map((w) =>
+  // Sync guest workouts captured before sign-in
+  const syncGuestWorkouts = useCallback(async () => {
+    if (!userId || pendingGuestWorkouts.length === 0) return 0;
+    setSyncError(null);
+
+    const synced: Workout[] = [];
+    const remaining: Workout[] = [];
+
+    for (const gw of pendingGuestWorkouts) {
+      try {
+        const inserted = await insertWorkoutWithExercises(userId, {
+          title: gw.title,
+          modality: gw.modality,
+          estimated_minutes: gw.estimated_minutes,
+          source_url: gw.source_url,
+          exercises: gw.exercises.map(({ id: _id, last_log: _ll, ...rest }) => {
+            void _id;
+            void _ll;
+            return rest;
+          }),
+        });
+        synced.push(inserted);
+      } catch {
+        remaining.push(gw);
+      }
+    }
+
+    writeLocalJson(GUEST_WORKOUTS_KEY, remaining);
+    setPendingGuestWorkouts(remaining);
+
+    if (synced.length > 0) {
+      setWorkouts((prev) => [...synced, ...prev]);
+    }
+    if (remaining.length > 0) {
+      setSyncError(
+        `Synced ${synced.length} workout(s), but ${remaining.length} failed to upload.`
+      );
+    }
+
+    return synced.length;
+  }, [pendingGuestWorkouts, userId]);
+
+  const discardGuestWorkouts = useCallback(() => {
+    writeLocalJson<Workout[]>(GUEST_WORKOUTS_KEY, []);
+    setPendingGuestWorkouts([]);
+  }, []);
+
+  // 3a. Local-only state update for responsive typing & session checkboxes (no DB write!)
+  const updateExerciseLocal = useCallback(
+    (workoutId: string, updated: Exercise) => {
+      setWorkouts((prev) => {
+        const next = prev.map((w) =>
           w.id !== workoutId
             ? w
             : {
@@ -203,12 +276,39 @@ export function useWorkouts() {
                   ex.id === updated.id ? updated : ex
                 ),
               }
-        )
+        );
+        if (!userId) {
+          writeLocalJson(GUEST_WORKOUTS_KEY, next);
+        }
+        return next;
+      });
+
+      const drafts = readLocalJson<Record<string, SessionDraft>>(
+        SESSION_DRAFTS_KEY,
+        {}
       );
+      if (updated.completed || updated.session_notes) {
+        drafts[updated.id] = {
+          completed: updated.completed,
+          session_notes: updated.session_notes,
+        };
+      } else {
+        delete drafts[updated.id];
+      }
+      writeLocalJson(SESSION_DRAFTS_KEY, drafts);
+    },
+    [userId]
+  );
+
+  // 3b. Persist prescription / link / swap edits to Supabase (on blur, save, or swap)
+  const persistExercise = useCallback(
+    async (workoutId: string, updated: Exercise) => {
+      const previousWorkouts = workoutsRef.current;
+      updateExerciseLocal(workoutId, updated);
 
       if (!userId) return;
 
-      await supabase
+      const { error } = await supabase
         .from("exercises")
         .update({
           name: updated.name,
@@ -226,58 +326,135 @@ export function useWorkouts() {
         .eq("id", updated.id)
         .eq("user_id", userId);
 
-      // Log completion snapshot when checked off
-      if (updated.completed) {
-        const nowIso = new Date().toISOString();
-        await supabase.from("exercise_logs").insert({
-          user_id: userId,
-          exercise_id: updated.id,
-          logged_sets: updated.sets,
-          logged_reps: updated.reps,
-          logged_weight: updated.weight_target ?? "",
-          notes: updated.session_notes?.trim() || null,
-          completed_at: nowIso,
-        });
-
-        const freshLog: ExerciseLastLog = {
-          logged_sets: updated.sets,
-          logged_reps: updated.reps,
-          logged_weight: updated.weight_target ?? "",
-          completed_at: nowIso,
-        };
-
-        setWorkouts((prev) =>
-          prev.map((w) =>
-            w.id !== workoutId
-              ? w
-              : {
-                  ...w,
-                  exercises: w.exercises.map((ex) =>
-                    ex.id === updated.id ? { ...ex, last_log: freshLog } : ex
-                  ),
-                }
-          )
-        );
+      if (error) {
+        setWorkouts(previousWorkouts);
+        setSyncError(`Failed to save "${updated.name}": ${error.message}`);
+      } else {
+        setSyncError(null);
       }
+    },
+    [updateExerciseLocal, userId]
+  );
+
+  // 4. Finish & log all checked-off exercises in a workout once explicitly
+  const finishWorkoutSession = useCallback(
+    async (workoutId: string): Promise<number> => {
+      const targetWorkout = workoutsRef.current.find((w) => w.id === workoutId);
+      if (!targetWorkout) return 0;
+
+      const completedExercises = targetWorkout.exercises.filter(
+        (ex) => ex.completed
+      );
+      if (completedExercises.length === 0) return 0;
+
+      setSyncError(null);
+      const nowIso = new Date().toISOString();
+
+      if (userId) {
+        let sessionId: string | null = null;
+        const { data: sessionRow, error: sessionErr } = await supabase
+          .from("workout_sessions")
+          .insert({
+            user_id: userId,
+            workout_id: workoutId,
+            completed_exercises: completedExercises.length,
+            completed_at: nowIso,
+          })
+          .select("id")
+          .single();
+
+        if (!sessionErr && sessionRow?.id) {
+          sessionId = sessionRow.id;
+        } else if (
+          sessionErr &&
+          sessionErr.code !== "42P01" &&
+          sessionErr.code !== "PGRST205"
+        ) {
+          setSyncError(`Failed to record session: ${sessionErr.message}`);
+          throw new Error(sessionErr.message);
+        }
+
+        const logPayloads = completedExercises.map((ex) => ({
+          user_id: userId,
+          exercise_id: ex.id,
+          logged_sets: ex.sets,
+          logged_reps: ex.reps,
+          logged_weight: ex.weight_target ?? "",
+          notes: ex.session_notes?.trim() || null,
+          completed_at: nowIso,
+          ...(sessionId ? { session_id: sessionId } : {}),
+        }));
+
+        const { error: logErr } = await supabase
+          .from("exercise_logs")
+          .insert(logPayloads);
+
+        if (logErr) {
+          setSyncError(`Failed to log exercises: ${logErr.message}`);
+          throw new Error(logErr.message);
+        }
+      }
+
+      const loggedIds = new Set(completedExercises.map((ex) => ex.id));
+      const drafts = readLocalJson<Record<string, SessionDraft>>(
+        SESSION_DRAFTS_KEY,
+        {}
+      );
+      for (const id of loggedIds) {
+        delete drafts[id];
+      }
+      writeLocalJson(SESSION_DRAFTS_KEY, drafts);
+
+      setWorkouts((prev) => {
+        const next = prev.map((w) =>
+          w.id !== workoutId
+            ? w
+            : {
+                ...w,
+                exercises: w.exercises.map((ex) => {
+                  if (!loggedIds.has(ex.id)) return ex;
+                  const freshLog: ExerciseLastLog = {
+                    logged_sets: ex.sets,
+                    logged_reps: ex.reps,
+                    logged_weight: ex.weight_target ?? "",
+                    completed_at: nowIso,
+                  };
+                  return {
+                    ...ex,
+                    completed: false,
+                    session_notes: "",
+                    last_log: freshLog,
+                  };
+                }),
+              }
+        );
+        if (!userId) {
+          writeLocalJson(GUEST_WORKOUTS_KEY, next);
+        }
+        return next;
+      });
+
+      return completedExercises.length;
     },
     [userId]
   );
 
-  // 4. Toggle equipment availability in pantry
+  // 5. Toggle equipment availability in pantry (with error check & rollback)
   const toggleEquipment = useCallback(
     async (equipmentName: string) => {
-      const currentlyActive = availableEquipment.includes(equipmentName);
+      const previous = availableEquipment;
+      const currentlyActive = previous.includes(equipmentName);
       const nextActive = !currentlyActive;
 
-      setAvailableEquipment((prev) =>
+      setAvailableEquipment(
         nextActive
-          ? [...prev, equipmentName]
-          : prev.filter((item) => item !== equipmentName)
+          ? [...previous, equipmentName]
+          : previous.filter((item) => item !== equipmentName)
       );
 
       if (!userId) return;
 
-      await supabase.from("user_equipment").upsert(
+      const { error } = await supabase.from("user_equipment").upsert(
         {
           user_id: userId,
           equipment_name: equipmentName,
@@ -285,16 +462,28 @@ export function useWorkouts() {
         },
         { onConflict: "user_id,equipment_name" }
       );
+
+      if (error) {
+        setAvailableEquipment(previous);
+        setSyncError(`Failed to update equipment: ${error.message}`);
+      } else {
+        setSyncError(null);
+      }
     },
     [availableEquipment, userId]
   );
 
-  // 5. Delete a workout (cascades to exercises & logs in Supabase)
+  // 6. Delete a workout (cascades to exercises & logs in Supabase)
   const deleteWorkout = useCallback(
     async (workoutId: string) => {
-      const previousWorkouts = workouts;
-      // Optimistic removal
-      setWorkouts((prev) => prev.filter((w) => w.id !== workoutId));
+      const previousWorkouts = workoutsRef.current;
+      setWorkouts((prev) => {
+        const next = prev.filter((w) => w.id !== workoutId);
+        if (!userId) {
+          writeLocalJson(GUEST_WORKOUTS_KEY, next);
+        }
+        return next;
+      });
 
       if (!userId) return;
 
@@ -305,33 +494,35 @@ export function useWorkouts() {
         .eq("user_id", userId);
 
       if (error) {
-        // Roll back if Supabase delete fails
         setWorkouts(previousWorkouts);
+        setSyncError(`Failed to delete workout: ${error.message}`);
         throw new Error(error.message);
       }
     },
-    [userId, workouts]
+    [userId]
   );
 
-  // 6. Manually add a custom exercise to an existing workout
+  // 7. Manually add a custom exercise to an existing workout
   const addExercise = useCallback(
     async (workoutId: string, exercise: Omit<Exercise, "id">) => {
-      const targetWorkout = workouts.find((w) => w.id === workoutId);
+      const targetWorkout = workoutsRef.current.find((w) => w.id === workoutId);
       const nextOrder = targetWorkout ? targetWorkout.exercises.length : 0;
 
-      // Local-only fallback if user is not signed in
       if (!userId) {
         const localEx: Exercise = {
           ...exercise,
           id: crypto.randomUUID(),
+          last_log: null,
         };
-        setWorkouts((prev) =>
-          prev.map((w) =>
+        setWorkouts((prev) => {
+          const next = prev.map((w) =>
             w.id !== workoutId
               ? w
               : { ...w, exercises: [...w.exercises, localEx] }
-          )
-        );
+          );
+          writeLocalJson(GUEST_WORKOUTS_KEY, next);
+          return next;
+        });
         return localEx;
       }
 
@@ -370,7 +561,7 @@ export function useWorkouts() {
       );
       return savedEx;
     },
-    [userId, workouts]
+    [userId]
   );
 
   return {
@@ -378,8 +569,15 @@ export function useWorkouts() {
     workouts,
     availableEquipment,
     loadingData,
+    syncError,
+    clearSyncError,
+    pendingGuestWorkouts,
+    syncGuestWorkouts,
+    discardGuestWorkouts,
     saveWorkout,
-    updateExercise,
+    updateExerciseLocal,
+    persistExercise,
+    finishWorkoutSession,
     toggleEquipment,
     deleteWorkout,
     addExercise,

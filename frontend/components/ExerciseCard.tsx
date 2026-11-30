@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Exercise } from "@/types/workout";
+import { getMissingGear, normalizeEquipment } from "@/lib/equipment";
 import {
   PlayCircle,
   RefreshCw,
@@ -20,7 +21,8 @@ import {
 interface Props {
   exercise: Exercise;
   availableEquipment: string[];
-  onUpdate: (updated: Exercise) => void;
+  onChangeLocal: (updated: Exercise) => void;
+  onCommit: (updated: Exercise) => Promise<void> | void;
   onSwap: (exercise: Exercise) => Promise<void>;
 }
 
@@ -38,7 +40,6 @@ function playTimerChime() {
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
 
-    // Two-tone crisp beep
     [880, 1174.66].forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -62,7 +63,13 @@ function formatSeconds(totalSeconds: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
-export default function ExerciseCard({ exercise, availableEquipment, onUpdate, onSwap }: Props) {
+export default function ExerciseCard({
+  exercise,
+  availableEquipment,
+  onChangeLocal,
+  onCommit,
+  onSwap,
+}: Props) {
   const [swapping, setSwapping] = useState(false);
   const [editingYt, setEditingYt] = useState(false);
   const [ytInput, setYtInput] = useState(exercise.youtube_url || "");
@@ -91,9 +98,11 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
     return () => clearInterval(interval);
   }, [timerRunning]);
 
-  const missingGear = exercise.equipment_required.filter(
-    (eq) => eq.toLowerCase() !== "bodyweight" && !availableEquipment.includes(eq)
+  const missingGear = getMissingGear(
+    exercise.equipment_required,
+    availableEquipment
   );
+  const missingGearSet = new Set(missingGear.map(normalizeEquipment));
   const embedId = getYouTubeEmbedId(exercise.youtube_url || "");
 
   const handleSwapClick = async () => {
@@ -131,9 +140,12 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <button
-            onClick={() => onUpdate({ ...exercise, completed: !exercise.completed })}
+            type="button"
+            onClick={() =>
+              onChangeLocal({ ...exercise, completed: !exercise.completed })
+            }
             className="mt-1 text-zinc-400 hover:text-emerald-400"
-            title="Mark complete"
+            title="Mark complete for this session"
           >
             {exercise.completed ? (
               <CheckCircle2 className="h-5 w-5 text-emerald-400" />
@@ -142,7 +154,11 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
             )}
           </button>
           <div>
-            <h3 className={`font-semibold text-base ${exercise.completed ? "line-through text-zinc-500" : "text-zinc-100"}`}>
+            <h3
+              className={`font-semibold text-base ${
+                exercise.completed ? "line-through text-zinc-500" : "text-zinc-100"
+              }`}
+            >
               {exercise.name}
             </h3>
             <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
@@ -156,7 +172,7 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
                 <span
                   key={eq}
                   className={`rounded px-2 py-0.5 ${
-                    missingGear.includes(eq)
+                    missingGearSet.has(normalizeEquipment(eq))
                       ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
                       : "bg-zinc-800/80 text-zinc-400"
                   }`}
@@ -170,6 +186,7 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
 
         {/* Smart Swap Button */}
         <button
+          type="button"
           onClick={handleSwapClick}
           disabled={swapping}
           className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
@@ -206,7 +223,10 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
             type="number"
             min={1}
             value={exercise.sets}
-            onChange={(e) => onUpdate({ ...exercise, sets: Number(e.target.value) })}
+            onChange={(e) =>
+              onChangeLocal({ ...exercise, sets: Number(e.target.value) })
+            }
+            onBlur={() => onCommit(exercise)}
             className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
           />
         </label>
@@ -215,7 +235,8 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
           <input
             type="text"
             value={exercise.reps}
-            onChange={(e) => onUpdate({ ...exercise, reps: e.target.value })}
+            onChange={(e) => onChangeLocal({ ...exercise, reps: e.target.value })}
+            onBlur={() => onCommit(exercise)}
             className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
           />
         </label>
@@ -225,7 +246,10 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
             type="text"
             placeholder="BW / kg"
             value={exercise.weight_target || ""}
-            onChange={(e) => onUpdate({ ...exercise, weight_target: e.target.value })}
+            onChange={(e) =>
+              onChangeLocal({ ...exercise, weight_target: e.target.value })
+            }
+            onBlur={() => onCommit(exercise)}
             className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
           />
         </label>
@@ -237,12 +261,13 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
             value={exercise.rest_seconds}
             onChange={(e) => {
               const nextRest = Number(e.target.value);
-              onUpdate({ ...exercise, rest_seconds: nextRest });
+              onChangeLocal({ ...exercise, rest_seconds: nextRest });
               if (!timerRunning) {
                 setTimeLeft(nextRest || 60);
                 setTimerDone(false);
               }
             }}
+            onBlur={() => onCommit(exercise)}
             className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
           />
         </label>
@@ -316,7 +341,7 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
             type="text"
             value={exercise.session_notes || ""}
             onChange={(e) =>
-              onUpdate({ ...exercise, session_notes: e.target.value })
+              onChangeLocal({ ...exercise, session_notes: e.target.value })
             }
             placeholder="Session notes (e.g., felt easy, pause at bottom, bump +2.5kg next time)..."
             className="w-full rounded-lg border border-zinc-800/90 bg-zinc-950/70 py-2 pl-8 pr-3 text-xs text-zinc-200 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none"
@@ -345,8 +370,9 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
               className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100"
             />
             <button
+              type="button"
               onClick={() => {
-                onUpdate({ ...exercise, youtube_url: ytInput });
+                onCommit({ ...exercise, youtube_url: ytInput });
                 setEditingYt(false);
               }}
               className="rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-500"
@@ -369,6 +395,7 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
               </a>
               {embedId && (
                 <button
+                  type="button"
                   onClick={() => setShowEmbed(!showEmbed)}
                   className="text-zinc-400 underline hover:text-zinc-200"
                 >
@@ -377,6 +404,7 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
               )}
             </div>
             <button
+              type="button"
               onClick={() => {
                 setYtInput(exercise.youtube_url || "");
                 setEditingYt(true);

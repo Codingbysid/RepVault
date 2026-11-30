@@ -4,6 +4,9 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import { fetchUserEquipment, hasRequiredGear } from "@/lib/equipment";
+import { insertWorkoutWithExercises } from "@/lib/workouts-db";
+import { apiFetch } from "@/lib/api";
 import { Exercise, ALL_MODALITIES } from "@/types/workout";
 import {
   ArrowLeft,
@@ -17,9 +20,9 @@ import {
   Dumbbell,
   RefreshCw,
   Undo2,
+  AlertCircle,
+  X,
 } from "lucide-react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 type DraftExercise = Omit<Exercise, "id"> & { draftId: string };
 
@@ -32,11 +35,14 @@ export default function RoutineBuilderPage() {
   const [swappingId, setSwappingId] = useState<string | null>(null);
   const [swappingAll, setSwappingAll] = useState(false);
   const [swapHistory, setSwapHistory] = useState<DraftExercise[][]>([]);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Filters
   const [search, setSearch] = useState("");
   const [modalityFilter, setModalityFilter] = useState("All");
-  const [availableEquipment, setAvailableEquipment] = useState<string[]>([]);
+  const [availableEquipment, setAvailableEquipment] = useState<string[]>([
+    "Bodyweight",
+  ]);
   const [onlyReadyWithGear, setOnlyReadyWithGear] = useState(false);
 
   // New Workout Draft State
@@ -50,6 +56,7 @@ export default function RoutineBuilderPage() {
 
     async function loadLibrary() {
       setLoading(true);
+      setErrorMessage(null);
       const {
         data: { user },
       } = await supabase.auth.getUser();
@@ -62,25 +69,25 @@ export default function RoutineBuilderPage() {
 
       setUserId(user.id);
 
-      const [exercisesRes, equipmentRes] = await Promise.all([
-        supabase
-          .from("exercises")
-          .select("*")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("user_equipment")
-          .select("equipment_name")
-          .eq("user_id", user.id)
-          .eq("is_available", true),
-      ]);
+      try {
+        const [exercisesRes, equipmentList] = await Promise.all([
+          supabase
+            .from("exercises")
+            .select("*")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: false }),
+          fetchUserEquipment(user.id),
+        ]);
 
-      if (!mounted) return;
+        if (!mounted) return;
 
-      if (!exercisesRes.error && exercisesRes.data) {
+        if (exercisesRes.error) {
+          throw new Error(exercisesRes.error.message);
+        }
+
         const seen = new Set<string>();
         const unique: Exercise[] = [];
-        for (const ex of exercisesRes.data) {
+        for (const ex of exercisesRes.data || []) {
           const key = ex.name.trim().toLowerCase();
           if (!seen.has(key)) {
             seen.add(key);
@@ -88,13 +95,16 @@ export default function RoutineBuilderPage() {
           }
         }
         setLibrary(unique);
+        setAvailableEquipment(equipmentList);
+      } catch (err) {
+        if (mounted) {
+          setErrorMessage(
+            err instanceof Error ? err.message : "Failed to load exercise library."
+          );
+        }
+      } finally {
+        if (mounted) setLoading(false);
       }
-
-      if (!equipmentRes.error && equipmentRes.data) {
-        setAvailableEquipment(equipmentRes.data.map((e) => e.equipment_name));
-      }
-
-      setLoading(false);
     }
 
     loadLibrary();
@@ -103,25 +113,15 @@ export default function RoutineBuilderPage() {
     };
   }, []);
 
-  const availableSet = useMemo(
-    () => new Set(availableEquipment.map((eq) => eq.trim().toLowerCase())),
+  const checkGear = useCallback(
+    (ex: Pick<Exercise, "equipment_required">) =>
+      hasRequiredGear(ex.equipment_required, availableEquipment),
     [availableEquipment]
   );
 
-  const hasRequiredGear = useCallback(
-    (ex: Pick<Exercise, "equipment_required">) => {
-      if (!ex.equipment_required || ex.equipment_required.length === 0) return true;
-      return ex.equipment_required.every((eq) => {
-        const normalized = eq.trim().toLowerCase();
-        return normalized === "bodyweight" || availableSet.has(normalized);
-      });
-    },
-    [availableSet]
-  );
-
   const missingGearDrafts = useMemo(
-    () => draftExercises.filter((ex) => !hasRequiredGear(ex)),
-    [draftExercises, hasRequiredGear]
+    () => draftExercises.filter((ex) => !checkGear(ex)),
+    [draftExercises, checkGear]
   );
 
   const filteredLibrary = useMemo(() => {
@@ -132,14 +132,15 @@ export default function RoutineBuilderPage() {
         !search.trim() ||
         ex.name.toLowerCase().includes(search.toLowerCase()) ||
         ex.movement_pattern.toLowerCase().includes(search.toLowerCase());
-      const matchesGear = !onlyReadyWithGear || hasRequiredGear(ex);
+      const matchesGear = !onlyReadyWithGear || checkGear(ex);
       return matchesModality && matchesSearch && matchesGear;
     });
-  }, [library, modalityFilter, search, onlyReadyWithGear, hasRequiredGear]);
+  }, [library, modalityFilter, search, onlyReadyWithGear, checkGear]);
 
   const addToDraft = (ex: Exercise) => {
-    const { id: _ignored, ...rest } = ex;
+    const { id: _ignored, last_log: _lastLog, ...rest } = ex;
     void _ignored;
+    void _lastLog;
     setDraftExercises((prev) => [
       ...prev,
       { ...rest, draftId: crypto.randomUUID() },
@@ -175,7 +176,7 @@ export default function RoutineBuilderPage() {
   ): Promise<Omit<Exercise, "id">> => {
     const { draftId: _draftId, ...exercisePayload } = target;
     void _draftId;
-    const res = await fetch(`${API_BASE}/api/swap`, {
+    const res = await apiFetch("/api/swap", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -184,23 +185,27 @@ export default function RoutineBuilderPage() {
       }),
     });
 
-    if (!res.ok) throw new Error(`Swap failed for ${target.name}`);
     return res.json();
   };
 
   const handleSwapDraftExercise = async (target: DraftExercise) => {
     setSwappingId(target.draftId);
+    setErrorMessage(null);
     try {
       const swapped = await requestExerciseSwap(target);
 
       setSwapHistory((history) => [...history, draftExercises]);
       setDraftExercises((prev) =>
         prev.map((ex) =>
-          ex.draftId === target.draftId ? { ...swapped, draftId: target.draftId } : ex
+          ex.draftId === target.draftId
+            ? { ...swapped, draftId: target.draftId }
+            : ex
         )
       );
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to swap exercise");
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to swap exercise"
+      );
     } finally {
       setSwappingId(null);
     }
@@ -210,6 +215,7 @@ export default function RoutineBuilderPage() {
     if (missingGearDrafts.length === 0) return;
 
     setSwappingAll(true);
+    setErrorMessage(null);
     try {
       const results = await Promise.allSettled(
         missingGearDrafts.map(async (target) => {
@@ -240,7 +246,7 @@ export default function RoutineBuilderPage() {
       }
 
       if (failedCount > 0) {
-        alert(
+        setErrorMessage(
           `Swapped ${swappedById.size} exercise(s), but ${failedCount} failed. Try swapping the remaining items individually.`
         );
       }
@@ -257,49 +263,38 @@ export default function RoutineBuilderPage() {
   };
 
   const handleSaveRoutine = async () => {
-    if (!userId) return alert("Sign in to save routines to Supabase.");
-    if (!title.trim()) return alert("Give your routine a title.");
-    if (draftExercises.length === 0) return alert("Add at least one exercise.");
+    setErrorMessage(null);
+    if (!userId) {
+      setErrorMessage("Sign in to save routines to Supabase.");
+      return;
+    }
+    if (!title.trim()) {
+      setErrorMessage("Give your routine a title.");
+      return;
+    }
+    if (draftExercises.length === 0) {
+      setErrorMessage("Add at least one exercise.");
+      return;
+    }
 
     setSaving(true);
     try {
-      const { data: workoutRow, error: wErr } = await supabase
-        .from("workouts")
-        .insert({
-          user_id: userId,
-          title: title.trim(),
-          modality: workoutModality,
-          estimated_minutes: estimatedMinutes,
-          source_url: null,
-        })
-        .select()
-        .single();
-
-      if (wErr || !workoutRow) throw new Error(wErr?.message || "Workout insert failed");
-
-      const payloads = draftExercises.map((ex, idx) => ({
-        user_id: userId,
-        workout_id: workoutRow.id,
-        name: ex.name,
-        modality: ex.modality,
-        movement_pattern: ex.movement_pattern,
-        equipment_required: ex.equipment_required,
-        sets: ex.sets,
-        reps: ex.reps,
-        weight_target: ex.weight_target ?? "",
-        rest_seconds: ex.rest_seconds,
-        rpe: ex.rpe ?? "",
-        form_cues: ex.form_cues,
-        youtube_url: ex.youtube_url,
-        sort_order: idx,
-      }));
-
-      const { error: eErr } = await supabase.from("exercises").insert(payloads);
-      if (eErr) throw new Error(eErr.message);
+      await insertWorkoutWithExercises(userId, {
+        title: title.trim(),
+        modality: workoutModality,
+        estimated_minutes: estimatedMinutes,
+        source_url: undefined,
+        exercises: draftExercises.map(({ draftId: _draftId, ...rest }) => {
+          void _draftId;
+          return rest;
+        }),
+      });
 
       router.push("/");
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to save routine");
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to save routine"
+      );
     } finally {
       setSaving(false);
     }
@@ -331,6 +326,23 @@ export default function RoutineBuilderPage() {
       {!userId && !loading && (
         <div className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
           No active Supabase session detected. Sign in to load your saved exercise library and persist routines.
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="rounded p-1 text-red-300 hover:bg-red-500/20"
+            aria-label="Dismiss error"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -369,6 +381,7 @@ export default function RoutineBuilderPage() {
             {ALL_MODALITIES.map((mod) => (
               <button
                 key={mod}
+                type="button"
                 onClick={() => setModalityFilter(mod)}
                 className={`whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
                   modalityFilter === mod
@@ -401,7 +414,7 @@ export default function RoutineBuilderPage() {
                       <p className="truncate text-sm font-medium text-zinc-100">
                         {ex.name}
                       </p>
-                      {!hasRequiredGear(ex) && (
+                      {!checkGear(ex) && (
                         <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
                           Missing gear
                         </span>
@@ -412,6 +425,7 @@ export default function RoutineBuilderPage() {
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={() => addToDraft(ex)}
                     className="shrink-0 rounded-lg bg-zinc-800 p-1.5 text-zinc-200 hover:bg-indigo-600 hover:text-white transition"
                     title="Add to routine"
@@ -508,8 +522,9 @@ export default function RoutineBuilderPage() {
               </div>
             ) : (
               draftExercises.map((ex, idx) => {
-                const missingGear = !hasRequiredGear(ex);
-                const isSwapping = swappingId === ex.draftId || (swappingAll && missingGear);
+                const missingGear = !checkGear(ex);
+                const isSwapping =
+                  swappingId === ex.draftId || (swappingAll && missingGear);
 
                 return (
                   <div
@@ -550,6 +565,7 @@ export default function RoutineBuilderPage() {
                           </button>
                         )}
                         <button
+                          type="button"
                           onClick={() => moveExercise(idx, -1)}
                           disabled={idx === 0}
                           className="rounded p-1 text-zinc-400 hover:bg-zinc-800 disabled:opacity-30"
@@ -557,6 +573,7 @@ export default function RoutineBuilderPage() {
                           <ArrowUp className="h-3.5 w-3.5" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => moveExercise(idx, 1)}
                           disabled={idx === draftExercises.length - 1}
                           className="rounded p-1 text-zinc-400 hover:bg-zinc-800 disabled:opacity-30"
@@ -564,6 +581,7 @@ export default function RoutineBuilderPage() {
                           <ArrowDown className="h-3.5 w-3.5" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => removeFromDraft(ex.draftId)}
                           className="rounded p-1 text-zinc-400 hover:bg-red-500/20 hover:text-red-400"
                         >
@@ -620,6 +638,7 @@ export default function RoutineBuilderPage() {
           </div>
 
           <button
+            type="button"
             onClick={handleSaveRoutine}
             disabled={saving || draftExercises.length === 0}
             className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
