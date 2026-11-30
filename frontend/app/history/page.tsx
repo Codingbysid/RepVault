@@ -187,8 +187,22 @@ export default function WorkoutHistoryPage() {
     }
 
     loadHistory();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        loadHistory();
+      } else {
+        setUserId(null);
+        setLogs([]);
+        setLoading(false);
+      }
+    });
+
     return () => {
       mounted = false;
+      subscription.unsubscribe();
     };
   }, []);
 

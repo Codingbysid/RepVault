@@ -116,8 +116,24 @@ export default function RoutineBuilderPage() {
     }
 
     loadLibrary();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        loadLibrary();
+      } else {
+        setUserId(null);
+        setLibrary([]);
+        setAvailableEquipment(["Bodyweight"]);
+        setDraftExercises([]);
+        setLoading(false);
+      }
+    });
+
     return () => {
       mounted = false;
+      subscription.unsubscribe();
     };
   }, []);
 

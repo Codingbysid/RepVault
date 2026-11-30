@@ -3,21 +3,32 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 import { User } from "@supabase/supabase-js";
-import { LogIn, LogOut, Mail, X, Loader2, CheckCircle2 } from "lucide-react";
+import { LogIn, LogOut, UserPlus, X, Loader2 } from "lucide-react";
 
-function getInitials(email: string | undefined): string {
-  if (!email) return "RV";
-  const local = email.split("@")[0] || "RV";
-  return local.slice(0, 2).toUpperCase();
+type AuthMode = "signin" | "signup";
+
+function getDisplayName(user: User | null): string {
+  if (!user) return "";
+  const metaName =
+    (user.user_metadata?.full_name as string | undefined) ||
+    (user.user_metadata?.name as string | undefined);
+  if (metaName && metaName.trim()) return metaName.trim();
+  return user.email?.split("@")[0] || "Athlete";
 }
 
 export default function AuthButton() {
   const [user, setUser] = useState<User | null>(null);
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<AuthMode>("signin");
+
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => setUser(data.user));
@@ -28,59 +39,120 @@ export default function AuthButton() {
       setUser(session?.user ?? null);
       if (session?.user) {
         setOpen(false);
-        setSent(false);
+        setError(null);
+        setInfoMessage(null);
+        setPassword("");
+        setConfirmPassword("");
       }
     });
 
     return () => subscription.unsubscribe();
   }, []);
 
-  const handleSendMagicLink = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim()) return;
-
-    setSending(true);
+  const resetFormState = (nextMode: AuthMode) => {
+    setMode(nextMode);
     setError(null);
+    setInfoMessage(null);
+    setPassword("");
+    setConfirmPassword("");
+  };
 
-    const { error: authErr } = await supabase.auth.signInWithOtp({
-      email: email.trim(),
-      options: {
-        emailRedirectTo: window.location.origin,
-      },
-    });
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfoMessage(null);
 
-    setSending(false);
-    if (authErr) {
-      setError(authErr.message);
-    } else {
-      setSent(true);
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
+
+    if (!cleanEmail || !password) {
+      setError("Please enter both your email and password.");
+      return;
+    }
+
+    if (mode === "signup") {
+      if (!cleanName) {
+        setError("Please enter your name.");
+        return;
+      }
+      if (password.length < 6) {
+        setError("Password must be at least 6 characters.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      if (mode === "signup") {
+        const { data, error: signUpErr } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: {
+            data: {
+              full_name: cleanName,
+              name: cleanName,
+            },
+          },
+        });
+
+        if (signUpErr) {
+          setError(signUpErr.message);
+          return;
+        }
+
+        // If email confirmation is disabled in Supabase, session is active immediately
+        if (data.session) {
+          setOpen(false);
+        } else {
+          setInfoMessage(
+            "Account created. Check your email to confirm your address, then sign in."
+          );
+        }
+      } else {
+        const { error: signInErr } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+
+        if (signInErr) {
+          setError(signInErr.message);
+          return;
+        }
+
+        setOpen(false);
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleSignOut = async () => {
     await supabase.auth.signOut();
+    setUser(null);
     window.location.reload();
   };
 
   if (user) {
+    const displayName = getDisplayName(user);
     return (
       <div className="flex items-center gap-2">
-        <div className="flex items-center gap-2 rounded-full border border-stone-200 bg-white py-1 pl-1.5 pr-3 shadow-2xs">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1C1917] text-[11px] font-semibold text-white">
-            {getInitials(user.email)}
-          </span>
-          <span className="hidden sm:inline max-w-[140px] truncate text-xs font-medium text-[#1C1917]">
-            {user.email}
-          </span>
-        </div>
+        <span
+          title={user.email || ""}
+          className="hidden sm:inline max-w-[160px] truncate rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-[#1C1917]"
+        >
+          {displayName}
+        </span>
         <button
           type="button"
           onClick={handleSignOut}
-          className="flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-[#78716C] hover:border-stone-300 hover:text-[#1C1917] active:scale-[0.98] transition"
-          title="Sign Out"
+          className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 active:scale-[0.98] transition"
         >
           <LogOut className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Sign Out</span>
+          Sign Out
         </button>
       </div>
     );
@@ -91,76 +163,159 @@ export default function AuthButton() {
       <button
         type="button"
         onClick={() => {
+          resetFormState("signin");
           setOpen(true);
-          setSent(false);
-          setError(null);
         }}
-        className="flex items-center gap-1.5 rounded-full bg-[#1C1917] px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 active:scale-[0.98] transition"
+        className="flex items-center gap-1.5 rounded-xl bg-[#1C1917] px-3.5 py-2 text-xs font-medium text-white hover:bg-stone-800 active:scale-[0.98] transition"
       >
         <LogIn className="h-3.5 w-3.5" />
         Sign In
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/35 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
           <div className="relative w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-6 shadow-xl">
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="absolute right-4 top-4 rounded-lg p-1 text-[#78716C] hover:bg-stone-100 hover:text-[#1C1917]"
+              className="absolute right-4 top-4 rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
               aria-label="Close"
             >
               <X className="h-4 w-4" />
             </button>
 
-            <h2 className="text-base font-semibold text-[#1C1917]">
-              Sign in to RepVault
+            <h2 className="text-base font-bold text-[#1C1917]">
+              {mode === "signin"
+                ? "Welcome back to RepVault"
+                : "Create your RepVault account"}
             </h2>
-            <p className="mt-1 text-xs text-[#78716C]">
-              We&apos;ll email you a one-click magic link to sync your workouts and equipment pantry.
+            <p className="mt-1 text-xs text-stone-500">
+              {mode === "signin"
+                ? "Sign in with your email and password to access your workouts."
+                : "Create an account with your name, email, and password."}
             </p>
 
-            {sent ? (
-              <div className="mt-5 rounded-xl border border-emerald-200 bg-[#ECFDF5] p-4 text-center">
-                <CheckCircle2 className="mx-auto h-6 w-6 text-[#047857]" />
-                <p className="mt-2 text-sm font-medium text-[#047857]">
-                  Check your inbox
-                </p>
-                <p className="mt-1 text-xs text-emerald-800/80">
-                  Magic link sent to <span className="font-medium text-[#1C1917]">{email}</span>.
-                </p>
-              </div>
-            ) : (
-              <form onSubmit={handleSendMagicLink} className="mt-4 space-y-3">
-                <div className="relative">
-                  <Mail className="absolute left-3 top-2.5 h-4 w-4 text-[#78716C]" />
+            {/* Mode Switcher */}
+            <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-[#FAF9F6] p-1 border border-stone-200">
+              <button
+                type="button"
+                onClick={() => resetFormState("signin")}
+                className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                  mode === "signin"
+                    ? "bg-[#1C1917] text-white shadow-2xs"
+                    : "text-stone-600 hover:text-[#1C1917]"
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => resetFormState("signup")}
+                className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                  mode === "signup"
+                    ? "bg-[#1C1917] text-white shadow-2xs"
+                    : "text-stone-600 hover:text-[#1C1917]"
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="mt-4 space-y-3 text-xs">
+              {mode === "signup" && (
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium text-stone-700">Full Name</span>
                   <input
-                    type="email"
+                    type="text"
                     required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="w-full rounded-xl border border-stone-200 bg-[#FAF9F6] py-2 pl-9 pr-3 text-sm text-[#1C1917] placeholder:text-stone-400 focus:border-[#1C1917] focus:outline-none"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Your name"
+                    autoComplete="name"
+                    className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
                   />
-                </div>
+                </label>
+              )}
 
-                {error && (
-                  <p className="text-xs text-red-600">{error}</p>
+              <label className="flex flex-col gap-1">
+                <span className="font-medium text-stone-700">Email</span>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-medium text-stone-700">Password</span>
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    mode === "signup" ? "At least 6 characters" : "Your password"
+                  }
+                  autoComplete={
+                    mode === "signup" ? "new-password" : "current-password"
+                  }
+                  className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
+                />
+              </label>
+
+              {mode === "signup" && (
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium text-stone-700">
+                    Confirm Password
+                  </span>
+                  <input
+                    type="password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    autoComplete="new-password"
+                    className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2.5 text-sm text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
+                  />
+                </label>
+              )}
+
+              {error && (
+                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {error}
+                </p>
+              )}
+
+              {infoMessage && (
+                <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                  {infoMessage}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-[#1C1917] py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50 active:scale-[0.98] transition"
+              >
+                {submitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : mode === "signup" ? (
+                  <>
+                    <UserPlus className="h-4 w-4" />
+                    Create Account
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="h-4 w-4" />
+                    Sign In
+                  </>
                 )}
-
-                <button
-                  type="submit"
-                  disabled={sending}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1C1917] py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50 active:scale-[0.98] transition"
-                >
-                  {sending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    "Send Magic Link"
-                  )}
-                </button>
-              </form>
-            )}
+              </button>
+            </form>
           </div>
         </div>
       )}
