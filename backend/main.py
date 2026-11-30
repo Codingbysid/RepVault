@@ -83,7 +83,10 @@ def get_gemini_client() -> genai.Client:
         )
     with _client_lock:
         if _gemini_client is None:
-            _gemini_client = genai.Client(api_key=api_key)
+            _gemini_client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(api_version="v1beta"),
+            )
         return _gemini_client
 
 
