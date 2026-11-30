@@ -1,0 +1,15 @@
+# Environments
+.env
+.env.local
+.env.*.local
+
+# Python
+backend/venv/
+__pycache__/
+*.py[cod]
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+.DS_Store
