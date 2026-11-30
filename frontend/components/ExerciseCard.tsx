@@ -6,16 +6,15 @@ import { getMissingGear, normalizeEquipment } from "@/lib/equipment";
 import {
   PlayCircle,
   RefreshCw,
-  CheckCircle2,
-  Circle,
+  Check,
   Edit3,
   ExternalLink,
-  Timer,
   Play,
   Pause,
   RotateCcw,
   StickyNote,
   History,
+  Sparkles,
 } from "lucide-react";
 
 interface Props {
@@ -27,7 +26,9 @@ interface Props {
 }
 
 function getYouTubeEmbedId(url: string): string | null {
-  const match = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  const match = url.match(
+    /(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+  );
   return match ? match[1] : null;
 }
 
@@ -104,6 +105,11 @@ export default function ExerciseCard({
   );
   const missingGearSet = new Set(missingGear.map(normalizeEquipment));
   const embedId = getYouTubeEmbedId(exercise.youtube_url || "");
+  const totalRest = Math.max(1, exercise.rest_seconds || 60);
+  const progressPct = Math.min(
+    100,
+    Math.max(0, ((totalRest - timeLeft) / totalRest) * 100)
+  );
 
   const handleSwapClick = async () => {
     setSwapping(true);
@@ -130,79 +136,92 @@ export default function ExerciseCard({
 
   return (
     <div
-      className={`rounded-xl border p-4 transition ${
+      className={`rounded-2xl border bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition ${
         exercise.completed
-          ? "border-emerald-500/40 bg-emerald-950/20"
-          : "border-zinc-800 bg-zinc-900/70"
+          ? "border-stone-200 border-l-[3px] border-l-emerald-600"
+          : "border-stone-200"
       }`}
     >
       {/* Header Row */}
       <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-3 min-w-0">
           <button
             type="button"
             onClick={() =>
               onChangeLocal({ ...exercise, completed: !exercise.completed })
             }
-            className="mt-1 text-zinc-400 hover:text-emerald-400"
+            className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition active:scale-[0.98] ${
+              exercise.completed
+                ? "border-emerald-600 bg-emerald-600 text-white"
+                : "border-stone-300 bg-white text-transparent hover:border-stone-400"
+            }`}
             title="Mark complete for this session"
+            aria-label={
+              exercise.completed ? "Unmark exercise complete" : "Mark exercise complete"
+            }
           >
-            {exercise.completed ? (
-              <CheckCircle2 className="h-5 w-5 text-emerald-400" />
-            ) : (
-              <Circle className="h-5 w-5" />
-            )}
+            <Check className="h-4 w-4 stroke-[2.5]" />
           </button>
-          <div>
+
+          <div className="min-w-0">
             <h3
-              className={`font-semibold text-base ${
-                exercise.completed ? "line-through text-zinc-500" : "text-zinc-100"
+              className={`font-semibold text-base leading-snug ${
+                exercise.completed ? "text-[#78716C]" : "text-[#1C1917]"
               }`}
             >
               {exercise.name}
             </h3>
-            <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
-              <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-indigo-300">
+            <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] font-medium">
+              <span className="rounded-md border border-stone-200/80 bg-[#FAF9F6] px-2 py-0.5 text-[#78716C]">
                 {exercise.modality}
               </span>
-              <span className="rounded bg-zinc-800 px-2 py-0.5 text-zinc-300">
+              <span className="rounded-md border border-stone-200/80 bg-[#FAF9F6] px-2 py-0.5 text-[#78716C]">
                 {exercise.movement_pattern}
               </span>
-              {exercise.equipment_required.map((eq) => (
-                <span
-                  key={eq}
-                  className={`rounded px-2 py-0.5 ${
-                    missingGearSet.has(normalizeEquipment(eq))
-                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                      : "bg-zinc-800/80 text-zinc-400"
-                  }`}
-                >
-                  {eq}
-                </span>
-              ))}
+              {exercise.equipment_required.map((eq) => {
+                const isMissing = missingGearSet.has(normalizeEquipment(eq));
+                return (
+                  <span
+                    key={eq}
+                    className={`rounded-md border px-2 py-0.5 ${
+                      isMissing
+                        ? "border-amber-200 bg-[#FFFBEB] text-[#92400E]"
+                        : "border-stone-200/80 bg-[#FAF9F6] text-[#78716C]"
+                    }`}
+                  >
+                    {eq}
+                  </span>
+                );
+              })}
             </div>
           </div>
         </div>
 
-        {/* Smart Swap Button */}
+        {/* Smart Swap / Alt Button */}
         <button
           type="button"
           onClick={handleSwapClick}
           disabled={swapping}
-          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+          className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition active:scale-[0.98] disabled:opacity-50 ${
             missingGear.length > 0
-              ? "bg-amber-500 text-zinc-950 hover:bg-amber-400"
-              : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+              ? "border-amber-200 bg-[#FFFBEB] text-[#92400E] hover:bg-amber-100/70"
+              : "border-stone-200 bg-[#FAF9F6] text-[#1C1917] hover:bg-stone-100"
           }`}
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${swapping ? "animate-spin" : ""}`} />
+          {swapping ? (
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+          ) : missingGear.length > 0 ? (
+            <Sparkles className="h-3.5 w-3.5" />
+          ) : (
+            <RefreshCw className="h-3.5 w-3.5 text-[#78716C]" />
+          )}
           {missingGear.length > 0 ? "Smart Swap" : "Alt"}
         </button>
       </div>
 
       {/* Last Logged Performance Badge */}
       {exercise.last_log && (
-        <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+        <div className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-[#ECFDF5] px-2.5 py-1 font-mono text-[11px] font-medium text-[#047857]">
           <History className="h-3 w-3 shrink-0" />
           <span>
             Last time:{" "}
@@ -218,7 +237,7 @@ export default function ExerciseCard({
       {/* Prescription Inputs: Sets / Reps / Weight / Rest */}
       <div className="mt-4 grid grid-cols-4 gap-2 text-xs">
         <label className="flex flex-col gap-1">
-          <span className="text-zinc-500">Sets</span>
+          <span className="text-[11px] font-medium text-[#78716C]">Sets</span>
           <input
             type="number"
             min={1}
@@ -227,21 +246,23 @@ export default function ExerciseCard({
               onChangeLocal({ ...exercise, sets: Number(e.target.value) })
             }
             onBlur={() => onCommit(exercise)}
-            className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
+            className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-2.5 py-2 font-mono font-semibold tabular-nums text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-zinc-500">Reps / Time</span>
+          <span className="text-[11px] font-medium text-[#78716C]">
+            Reps / Time
+          </span>
           <input
             type="text"
             value={exercise.reps}
             onChange={(e) => onChangeLocal({ ...exercise, reps: e.target.value })}
             onBlur={() => onCommit(exercise)}
-            className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
+            className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-2.5 py-2 font-mono font-semibold tabular-nums text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-zinc-500">Weight</span>
+          <span className="text-[11px] font-medium text-[#78716C]">Weight</span>
           <input
             type="text"
             placeholder="BW / kg"
@@ -250,11 +271,13 @@ export default function ExerciseCard({
               onChangeLocal({ ...exercise, weight_target: e.target.value })
             }
             onBlur={() => onCommit(exercise)}
-            className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
+            className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-2.5 py-2 font-mono font-semibold tabular-nums text-[#1C1917] placeholder:font-sans placeholder:font-normal placeholder:text-stone-400 focus:border-[#1C1917] focus:bg-white focus:outline-none"
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-zinc-500">Rest (s)</span>
+          <span className="text-[11px] font-medium text-[#78716C]">
+            Rest (s)
+          </span>
           <input
             type="number"
             step={15}
@@ -268,98 +291,105 @@ export default function ExerciseCard({
               }
             }}
             onBlur={() => onCommit(exercise)}
-            className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
+            className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-2.5 py-2 font-mono font-semibold tabular-nums text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
           />
         </label>
       </div>
 
       {/* Countdown Rest Timer */}
       <div
-        className={`mt-3 flex items-center justify-between rounded-lg border px-3 py-2 text-xs transition ${
+        className={`mt-3 flex items-center gap-3 rounded-xl border px-3 py-2 text-xs transition ${
           timerDone
-            ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+            ? "border-emerald-200 bg-[#ECFDF5] text-[#047857]"
             : timerRunning
-            ? "border-indigo-500/50 bg-indigo-500/10 text-indigo-200"
-            : "border-zinc-800/90 bg-zinc-950/60 text-zinc-300"
+            ? "border-stone-300 bg-stone-100/70 text-[#1C1917]"
+            : "border-stone-200 bg-[#FAF9F6] text-[#1C1917]"
         }`}
       >
-        <div className="flex items-center gap-2">
-          <Timer className="h-3.5 w-3.5 shrink-0" />
-          <span className="font-mono text-sm font-semibold tabular-nums">
-            {formatSeconds(timeLeft)}
-          </span>
-          {timerDone && (
-            <span className="text-[11px] font-medium text-emerald-300">
-              Rest complete!
-            </span>
-          )}
+        <span className="font-mono text-sm font-semibold tabular-nums">
+          {formatSeconds(timeLeft)}
+        </span>
+
+        <button
+          type="button"
+          onClick={() => setTimeLeft((prev) => prev + 15)}
+          className="rounded-md border border-stone-200 bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-[#78716C] hover:text-[#1C1917] active:scale-[0.98] transition"
+        >
+          +15s
+        </button>
+
+        <div className="flex-1 h-1 rounded-full bg-stone-200 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-300 ${
+              timerDone ? "bg-emerald-600" : "bg-[#1C1917]"
+            }`}
+            style={{ width: `${timerDone ? 100 : progressPct}%` }}
+          />
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setTimeLeft((prev) => prev + 15)}
-            className="rounded-md bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-700"
-          >
-            +15s
-          </button>
-          <button
-            type="button"
-            onClick={toggleTimer}
-            className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-              timerRunning
-                ? "bg-amber-500/20 text-amber-300 hover:bg-amber-500/30"
-                : "bg-indigo-600 text-white hover:bg-indigo-500"
-            }`}
-          >
-            {timerRunning ? (
-              <>
-                <Pause className="h-3 w-3" /> Pause
-              </>
-            ) : (
-              <>
-                <Play className="h-3 w-3" /> {timeLeft === 0 ? "Restart" : "Rest"}
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={resetTimer}
-            className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-            title="Reset timer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={toggleTimer}
+          className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium active:scale-[0.98] transition ${
+            timerRunning
+              ? "bg-amber-100 text-[#92400E] hover:bg-amber-200/70"
+              : "bg-[#1C1917] text-white hover:bg-stone-800"
+          }`}
+        >
+          {timerRunning ? (
+            <>
+              <Pause className="h-3 w-3" /> Pause
+            </>
+          ) : (
+            <>
+              <Play className="h-3 w-3 fill-current" />{" "}
+              {timeLeft === 0 ? "Restart" : "Rest"}
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={resetTimer}
+          className="rounded-md p-1 text-[#78716C] hover:bg-stone-200/70 hover:text-[#1C1917] active:scale-[0.98] transition"
+          title="Reset timer"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       {/* Optional Session Notes */}
       <div className="mt-3">
         <div className="relative">
-          <StickyNote className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+          <StickyNote className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#78716C]" />
           <input
             type="text"
             value={exercise.session_notes || ""}
             onChange={(e) =>
               onChangeLocal({ ...exercise, session_notes: e.target.value })
             }
-            placeholder="Session notes (e.g., felt easy, pause at bottom, bump +2.5kg next time)..."
-            className="w-full rounded-lg border border-zinc-800/90 bg-zinc-950/70 py-2 pl-8 pr-3 text-xs text-zinc-200 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none"
+            placeholder="Add session notes..."
+            className="w-full rounded-xl border border-stone-200 bg-[#FAF9F6] py-2 pl-8 pr-3 text-xs text-[#1C1917] placeholder:text-stone-400 focus:border-[#1C1917] focus:bg-white focus:outline-none"
           />
         </div>
       </div>
 
       {/* Form Cues */}
       {exercise.form_cues.length > 0 && (
-        <ul className="mt-3 space-y-1 text-xs text-zinc-400 list-disc list-inside">
-          {exercise.form_cues.map((cue, idx) => (
-            <li key={idx}>{cue}</li>
-          ))}
-        </ul>
+        <div className="mt-3.5 flex items-start gap-4 text-xs">
+          <span className="shrink-0 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+            Form Cues
+          </span>
+          <ul className="space-y-1 text-[#78716C] leading-relaxed">
+            {exercise.form_cues.map((cue, idx) => (
+              <li key={idx}>{cue}</li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {/* YouTube Link Bar */}
-      <div className="mt-3 border-t border-zinc-800/80 pt-3">
+      <div className="mt-3.5 border-t border-stone-100 pt-3">
         {editingYt ? (
           <div className="flex gap-2">
             <input
@@ -367,7 +397,7 @@ export default function ExerciseCard({
               value={ytInput}
               onChange={(e) => setYtInput(e.target.value)}
               placeholder="Paste YouTube tutorial URL..."
-              className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100"
+              className="flex-1 rounded-lg border border-stone-200 bg-[#FAF9F6] px-2.5 py-1.5 text-xs text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
             />
             <button
               type="button"
@@ -375,50 +405,62 @@ export default function ExerciseCard({
                 onCommit({ ...exercise, youtube_url: ytInput });
                 setEditingYt(false);
               }}
-              className="rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+              className="rounded-lg bg-[#1C1917] px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 active:scale-[0.98] transition"
             >
               Save
             </button>
           </div>
         ) : (
           <div className="flex items-center justify-between text-xs">
+            <a
+              href={exercise.youtube_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 font-medium text-[#1C1917] hover:text-red-600 transition-colors"
+            >
+              <PlayCircle className="h-4 w-4 text-red-600" />
+              {embedId ? "Watch Tutorial" : "Search Form on YouTube"}
+              <ExternalLink className="h-3 w-3 text-[#78716C]" />
+            </a>
+
             <div className="flex items-center gap-3">
-              <a
-                href={exercise.youtube_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 font-medium text-red-400 hover:text-red-300"
-              >
-                <PlayCircle className="h-4 w-4" />
-                {embedId ? "Watch Tutorial" : "Search Form on YouTube"}
-                <ExternalLink className="h-3 w-3" />
-              </a>
               {embedId && (
                 <button
                   type="button"
                   onClick={() => setShowEmbed(!showEmbed)}
-                  className="text-zinc-400 underline hover:text-zinc-200"
+                  className="flex items-center gap-2 text-[#78716C] hover:text-[#1C1917]"
                 >
-                  {showEmbed ? "Hide Preview" : "Inline Preview"}
+                  <span>Inline Preview</span>
+                  <span
+                    className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                      showEmbed ? "bg-[#1C1917]" : "bg-stone-200"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform ${
+                        showEmbed ? "translate-x-3.5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setYtInput(exercise.youtube_url || "");
+                  setEditingYt(true);
+                }}
+                className="flex items-center gap-1 text-[#78716C] hover:text-[#1C1917]"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                Edit Link
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setYtInput(exercise.youtube_url || "");
-                setEditingYt(true);
-              }}
-              className="flex items-center gap-1 text-zinc-500 hover:text-zinc-300"
-            >
-              <Edit3 className="h-3.5 w-3.5" />
-              Edit Link
-            </button>
           </div>
         )}
 
         {showEmbed && embedId && (
-          <div className="mt-3 aspect-video w-full overflow-hidden rounded-lg border border-zinc-800">
+          <div className="mt-3 aspect-video w-full overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
             <iframe
               src={`https://www.youtube.com/embed/${embedId}`}
               className="h-full w-full"

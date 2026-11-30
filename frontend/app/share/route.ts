@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
     const html = `<!doctype html>
 <html>
   <head><meta charset="utf-8" /><title>Importing screenshot…</title></head>
-  <body style="background:#09090b;color:#e4e4e7;font-family:system-ui,sans-serif;padding:24px;">
+  <body style="background:#FAF9F6;color:#1C1917;font-family:system-ui,sans-serif;padding:24px;">
     <p>Importing screenshot into RepVault…</p>
     <script>
       (async function () {

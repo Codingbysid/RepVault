@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import Link from "next/link";
 import {
   Exercise,
   Workout,
@@ -10,29 +9,34 @@ import {
 } from "@/types/workout";
 import { useWorkouts } from "@/hooks/useWorkouts";
 import { apiFetch } from "@/lib/api";
+import TopNav from "@/components/TopNav";
+import BottomNav from "@/components/BottomNav";
+import Toast, { ToastTone } from "@/components/Toast";
 import ExerciseCard from "@/components/ExerciseCard";
-import AuthButton from "@/components/AuthButton";
 import AddExerciseModal from "@/components/AddExerciseModal";
 import {
   Link2,
   Upload,
-  Dumbbell,
   Loader2,
   Trash2,
   Plus,
   CheckCheck,
-  AlertCircle,
-  X,
   CloudUpload,
+  Clock,
+  Dumbbell,
 } from "lucide-react";
 
 export default function HomePage() {
   const [urlInput, setUrlInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [selectedModality, setSelectedModality] = useState("All");
-  const [bannerError, setBannerError] = useState<string | null>(null);
-  const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
-  const [finishingWorkoutId, setFinishingWorkoutId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    tone: ToastTone;
+  } | null>(null);
+  const [finishingWorkoutId, setFinishingWorkoutId] = useState<string | null>(
+    null
+  );
   const [syncingGuest, setSyncingGuest] = useState(false);
 
   const {
@@ -54,19 +58,23 @@ export default function HomePage() {
     addExercise,
   } = useWorkouts();
 
-  const [addTargetWorkout, setAddTargetWorkout] = useState<Workout | null>(null);
+  const [addTargetWorkout, setAddTargetWorkout] = useState<Workout | null>(
+    null
+  );
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const handleConfirmDelete = async (workoutId: string) => {
     setDeletingId(workoutId);
-    setBannerError(null);
     try {
       await deleteWorkout(workoutId);
+      setToast({ message: "Workout deleted.", tone: "info" });
     } catch (err) {
-      setBannerError(
-        err instanceof Error ? err.message : "Failed to delete workout"
-      );
+      setToast({
+        message:
+          err instanceof Error ? err.message : "Failed to delete workout",
+        tone: "error",
+      });
     } finally {
       setDeletingId(null);
       setConfirmDeleteId(null);
@@ -89,7 +97,6 @@ export default function HomePage() {
     if (importImage) {
       (async () => {
         setLoading(true);
-        setBannerError(null);
         try {
           const cache = await caches.open("repvault-share-target");
           const cachedResponse = await cache.match("/shared-screenshot");
@@ -114,11 +121,18 @@ export default function HomePage() {
           });
           const data = await res.json();
           await saveWorkout(data);
-          setBannerSuccess("Workout extracted from shared screenshot.");
+          setToast({
+            message: "Workout extracted from shared screenshot.",
+            tone: "success",
+          });
         } catch (err) {
-          setBannerError(
-            err instanceof Error ? err.message : "Error extracting shared image"
-          );
+          setToast({
+            message:
+              err instanceof Error
+                ? err.message
+                : "Error extracting shared image",
+            tone: "error",
+          });
         } finally {
           setLoading(false);
         }
@@ -130,7 +144,6 @@ export default function HomePage() {
       (async () => {
         setUrlInput(importUrl);
         setLoading(true);
-        setBannerError(null);
         try {
           const res = await apiFetch("/api/extract/url", {
             method: "POST",
@@ -140,11 +153,16 @@ export default function HomePage() {
           const data = await res.json();
           await saveWorkout({ ...data, source_url: importUrl });
           setUrlInput("");
-          setBannerSuccess("Workout extracted from shared link.");
+          setToast({
+            message: "Workout extracted from shared link.",
+            tone: "success",
+          });
         } catch (err) {
-          setBannerError(
-            err instanceof Error ? err.message : "Error extracting shared URL"
-          );
+          setToast({
+            message:
+              err instanceof Error ? err.message : "Error extracting shared URL",
+            tone: "error",
+          });
         } finally {
           setLoading(false);
         }
@@ -156,8 +174,6 @@ export default function HomePage() {
     e.preventDefault();
     if (!urlInput.trim()) return;
     setLoading(true);
-    setBannerError(null);
-    setBannerSuccess(null);
     try {
       const res = await apiFetch("/api/extract/url", {
         method: "POST",
@@ -167,9 +183,15 @@ export default function HomePage() {
       const data = await res.json();
       await saveWorkout({ ...data, source_url: urlInput });
       setUrlInput("");
-      setBannerSuccess("Workout added to your library.");
+      setToast({
+        message: "Workout added to your library.",
+        tone: "success",
+      });
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Error extracting URL");
+      setToast({
+        message: err instanceof Error ? err.message : "Error extracting URL",
+        tone: "error",
+      });
     } finally {
       setLoading(false);
     }
@@ -180,8 +202,6 @@ export default function HomePage() {
     e.target.value = "";
     if (!file) return;
     setLoading(true);
-    setBannerError(null);
-    setBannerSuccess(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -191,18 +211,21 @@ export default function HomePage() {
       });
       const data = await res.json();
       await saveWorkout({ ...data });
-      setBannerSuccess("Workout extracted from screenshot.");
+      setToast({
+        message: "Workout extracted from screenshot.",
+        tone: "success",
+      });
     } catch (err) {
-      setBannerError(
-        err instanceof Error ? err.message : "Error extracting image"
-      );
+      setToast({
+        message: err instanceof Error ? err.message : "Error extracting image",
+        tone: "error",
+      });
     } finally {
       setLoading(false);
     }
   };
 
   const swapExercise = async (workoutId: string, exercise: Exercise) => {
-    setBannerError(null);
     try {
       const res = await apiFetch("/api/swap", {
         method: "POST",
@@ -218,26 +241,36 @@ export default function HomePage() {
         id: exercise.id,
         last_log: exercise.last_log ?? null,
       });
+      setToast({
+        message: `Swapped to ${swapped.name}.`,
+        tone: "success",
+      });
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Swap failed");
+      setToast({
+        message: err instanceof Error ? err.message : "Swap failed",
+        tone: "error",
+      });
     }
   };
 
   const handleFinishSession = async (workoutId: string) => {
     setFinishingWorkoutId(workoutId);
-    setBannerError(null);
-    setBannerSuccess(null);
     try {
       const count = await finishWorkoutSession(workoutId);
       if (count > 0) {
-        setBannerSuccess(
-          `Logged ${count} completed exercise${count === 1 ? "" : "s"} to your history.`
-        );
+        setToast({
+          message: `Logged ${count} completed exercise${count === 1 ? "" : "s"} to your history.`,
+          tone: "success",
+        });
       }
     } catch (err) {
-      setBannerError(
-        err instanceof Error ? err.message : "Failed to log workout session"
-      );
+      setToast({
+        message:
+          err instanceof Error
+            ? err.message
+            : "Failed to log workout session",
+        tone: "error",
+      });
     } finally {
       setFinishingWorkoutId(null);
     }
@@ -245,13 +278,13 @@ export default function HomePage() {
 
   const handleSyncGuest = async () => {
     setSyncingGuest(true);
-    setBannerError(null);
     try {
       const count = await syncGuestWorkouts();
       if (count > 0) {
-        setBannerSuccess(
-          `Synced ${count} offline workout${count === 1 ? "" : "s"} to your account.`
-        );
+        setToast({
+          message: `Synced ${count} offline workout${count === 1 ? "" : "s"} to your account.`,
+          tone: "success",
+        });
       }
     } finally {
       setSyncingGuest(false);
@@ -265,293 +298,284 @@ export default function HomePage() {
       w.exercises.some((ex) => ex.modality === selectedModality)
   );
 
-  const activeError = bannerError || syncError;
+  const activeToastMessage = syncError || toast?.message || null;
+  const activeToastTone: ToastTone = syncError
+    ? "error"
+    : toast?.tone ?? "info";
 
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100 p-6 max-w-5xl mx-auto">
-      <header className="mb-8 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Dumbbell className="h-6 w-6 text-indigo-400" />
-            RepVault
-          </h1>
-          <p className="text-sm text-zinc-400">
-            Turn Reels, Shorts, and screenshots into structured, gear-aware workouts.
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <Link
-            href="/history"
-            className="rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white"
-          >
-            History
-          </Link>
-          <Link
-            href="/builder"
-            className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
-          >
-            + Routine Builder
-          </Link>
-          <AuthButton />
-        </div>
-      </header>
+    <div className="min-h-screen bg-[#FAF9F6] text-[#1C1917]">
+      <TopNav />
 
-      {/* Sign-in / Guest Sync / Status Banners */}
-      {!loadingData && !userId && (
-        <div className="mb-4 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-200">
-          Sign in with your email to run AI extraction, Smart Swap, and sync your equipment pantry &amp; history across devices.
-        </div>
-      )}
-
-      {userId && pendingGuestWorkouts.length > 0 && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-          <div className="flex items-center gap-2">
-            <CloudUpload className="h-4 w-4 shrink-0 text-amber-300" />
-            <span>
-              You have {pendingGuestWorkouts.length} unsynced local workout
-              {pendingGuestWorkouts.length === 1 ? "" : "s"} from before sign-in.
-            </span>
+      <main className="mx-auto max-w-6xl px-4 sm:px-6 pt-6 pb-24 md:pb-12">
+        {/* Sign-in & Guest Sync Banners */}
+        {!loadingData && !userId && (
+          <div className="mb-5 rounded-2xl border border-stone-200 bg-white px-4 py-3 text-xs text-[#78716C] shadow-[0_1px_2px_rgba(28,25,23,0.03)]">
+            <span className="font-medium text-[#1C1917]">Sign in with your email</span>{" "}
+            to run AI extraction, Smart Swap, and sync your equipment pantry &amp; history across devices.
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSyncGuest}
-              disabled={syncingGuest}
-              className="rounded-lg bg-amber-500 px-3 py-1.5 font-medium text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
-            >
-              {syncingGuest ? "Syncing..." : "Sync to Account"}
-            </button>
-            <button
-              type="button"
-              onClick={discardGuestWorkouts}
-              disabled={syncingGuest}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800"
-            >
-              Discard
-            </button>
-          </div>
-        </div>
-      )}
-
-      {activeError && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
-            <span>{activeError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setBannerError(null);
-              clearSyncError();
-            }}
-            className="rounded p-1 text-red-300 hover:bg-red-500/20"
-            aria-label="Dismiss error"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {bannerSuccess && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
-          <span>{bannerSuccess}</span>
-          <button
-            type="button"
-            onClick={() => setBannerSuccess(null)}
-            className="rounded p-1 text-emerald-300 hover:bg-emerald-500/20"
-            aria-label="Dismiss notice"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Ingestion Bar */}
-      <section className="mb-6 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
-        <form onSubmit={handleExtractUrl} className="flex flex-col sm:flex-row gap-3">
-          <div className="relative flex-1">
-            <Link2 className="absolute left-3 top-3 h-4 w-4 text-zinc-500" />
-            <input
-              type="url"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="Paste Instagram Reel, YouTube Short, or TikTok URL..."
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-4 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={loading}
-            className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-          >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Extract"}
-          </button>
-          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-sm font-medium hover:bg-zinc-700">
-            <Upload className="h-4 w-4" />
-            Screenshot
-            <input
-              type="file"
-              accept="image/*"
-              onChange={handleImageUpload}
-              className="hidden"
-            />
-          </label>
-        </form>
-      </section>
-
-      {/* Equipment Pantry */}
-      <section className="mb-6">
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          My Equipment Pantry
-        </h2>
-        <div className="flex flex-wrap gap-2">
-          {DEFAULT_EQUIPMENT.map((item) => {
-            const active = availableEquipment.includes(item);
-            return (
-              <button
-                key={item}
-                type="button"
-                onClick={() => toggleEquipment(item)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                  active
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                    : "bg-zinc-900 text-zinc-500 border border-zinc-800 hover:text-zinc-300"
-                }`}
-              >
-                {item}
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Category Filter Tabs */}
-      <section className="mb-6 flex gap-2 overflow-x-auto pb-2">
-        {ALL_MODALITIES.map((mod) => (
-          <button
-            key={mod}
-            type="button"
-            onClick={() => setSelectedModality(mod)}
-            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-              selectedModality === mod
-                ? "bg-indigo-600 text-white"
-                : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800"
-            }`}
-          >
-            {mod}
-          </button>
-        ))}
-      </section>
-
-      {/* Workout List */}
-      <section className="space-y-8">
-        {loadingData ? (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-12 text-sm text-zinc-400">
-            <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
-            Loading your RepVault library...
-          </div>
-        ) : filteredWorkouts.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-zinc-800 p-12 text-center text-sm text-zinc-500">
-            Paste a Reel URL or upload a workout screenshot above to build your library.
-          </div>
-        ) : (
-          filteredWorkouts.map((workout) => {
-            const completedCount = workout.exercises.filter(
-              (ex) => ex.completed
-            ).length;
-
-            return (
-              <div key={workout.id} className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-lg font-semibold text-zinc-100">
-                      {workout.title}
-                    </h2>
-                    <span className="text-xs text-zinc-400">
-                      {workout.modality} • ~{workout.estimated_minutes} min
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {completedCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handleFinishSession(workout.id)}
-                        disabled={finishingWorkoutId === workout.id}
-                        className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 transition"
-                      >
-                        {finishingWorkoutId === workout.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <CheckCheck className="h-3.5 w-3.5" />
-                        )}
-                        Finish &amp; Log Session ({completedCount})
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setAddTargetWorkout(workout)}
-                      className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:border-indigo-500/40 hover:bg-indigo-500/10 hover:text-indigo-300 transition"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add Exercise
-                    </button>
-
-                    {confirmDeleteId === workout.id ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleConfirmDelete(workout.id)}
-                          disabled={deletingId === workout.id}
-                          className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50"
-                        >
-                          {deletingId === workout.id
-                            ? "Deleting..."
-                            : "Confirm Delete"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          disabled={deletingId === workout.id}
-                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(workout.id)}
-                        className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5 text-xs font-medium text-zinc-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400 transition"
-                        title="Delete workout"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Delete
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="grid gap-3 md:grid-cols-2">
-                  {workout.exercises.map((ex) => (
-                    <ExerciseCard
-                      key={ex.id}
-                      exercise={ex}
-                      availableEquipment={availableEquipment}
-                      onChangeLocal={(updated) =>
-                        updateExerciseLocal(workout.id, updated)
-                      }
-                      onCommit={(updated) => persistExercise(workout.id, updated)}
-                      onSwap={(target) => swapExercise(workout.id, target)}
-                    />
-                  ))}
-                </div>
-              </div>
-            );
-          })
         )}
-      </section>
+
+        {userId && pendingGuestWorkouts.length > 0 && (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E]">
+            <div className="flex items-center gap-2">
+              <CloudUpload className="h-4 w-4 shrink-0" />
+              <span>
+                You have {pendingGuestWorkouts.length} unsynced local workout
+                {pendingGuestWorkouts.length === 1 ? "" : "s"} from before sign-in.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSyncGuest}
+                disabled={syncingGuest}
+                className="rounded-lg bg-[#1C1917] px-3 py-1.5 font-medium text-white hover:bg-stone-800 disabled:opacity-50 active:scale-[0.98] transition"
+              >
+                {syncingGuest ? "Syncing..." : "Sync to Account"}
+              </button>
+              <button
+                type="button"
+                onClick={discardGuestWorkouts}
+                disabled={syncingGuest}
+                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-medium text-[#92400E] hover:bg-amber-50 active:scale-[0.98] transition"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Hero Ingestion Card */}
+        <section className="mb-6 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+          <form
+            onSubmit={handleExtractUrl}
+            className="flex flex-col sm:flex-row gap-2.5"
+          >
+            <div className="relative flex-1">
+              <Link2 className="absolute left-3.5 top-3 h-4 w-4 text-[#78716C]" />
+              <input
+                type="url"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="Paste Instagram Reel, YouTube Short, or TikTok URL..."
+                className="w-full rounded-xl border border-stone-200 bg-[#FAF9F6] py-2.5 pl-10 pr-4 text-sm text-[#1C1917] placeholder:text-stone-400 focus:border-[#1C1917] focus:bg-white focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex items-center justify-center gap-2 rounded-xl bg-[#1C1917] px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50 active:scale-[0.98] transition"
+            >
+              {loading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                "Extract"
+              )}
+            </button>
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-sm font-medium text-[#1C1917] hover:bg-stone-50 active:scale-[0.98] transition">
+              <Upload className="h-4 w-4 text-[#78716C]" />
+              Screenshot
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleImageUpload}
+                className="hidden"
+              />
+            </label>
+          </form>
+        </section>
+
+        {/* Equipment Pantry */}
+        <section className="mb-5">
+          <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
+            My Equipment Pantry
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            {DEFAULT_EQUIPMENT.map((item) => {
+              const active = availableEquipment.includes(item);
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => toggleEquipment(item)}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-medium border transition active:scale-[0.98] ${
+                    active
+                      ? "border-emerald-200 bg-[#ECFDF5] text-[#047857]"
+                      : "border-stone-200 bg-white text-[#78716C] hover:border-stone-300 hover:text-[#1C1917]"
+                  }`}
+                >
+                  {item}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Category Filter Tabs */}
+        <section className="mb-7 flex gap-2 overflow-x-auto pb-1">
+          {ALL_MODALITIES.map((mod) => (
+            <button
+              key={mod}
+              type="button"
+              onClick={() => setSelectedModality(mod)}
+              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium border transition active:scale-[0.98] ${
+                selectedModality === mod
+                  ? "border-[#1C1917] bg-[#1C1917] text-white"
+                  : "border-stone-200 bg-white text-[#78716C] hover:border-stone-300 hover:text-[#1C1917]"
+              }`}
+            >
+              {mod}
+            </button>
+          ))}
+        </section>
+
+        {/* Workout List */}
+        <section className="space-y-10">
+          {loadingData ? (
+            <div className="space-y-4">
+              <div className="h-7 w-64 animate-pulse rounded-lg bg-stone-200/70" />
+              <div className="grid gap-4 md:grid-cols-2">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className="h-64 animate-pulse rounded-2xl border border-stone-200 bg-white p-5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="h-7 w-7 rounded-full bg-stone-200" />
+                      <div className="h-4 w-44 rounded bg-stone-200" />
+                    </div>
+                    <div className="mt-4 grid grid-cols-4 gap-2">
+                      {[0, 1, 2, 3].map((c) => (
+                        <div key={c} className="h-12 rounded-xl bg-stone-100" />
+                      ))}
+                    </div>
+                    <div className="mt-4 h-10 rounded-xl bg-stone-100" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : filteredWorkouts.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-stone-300 bg-white/70 p-12 text-center">
+              <Dumbbell className="mx-auto mb-3 h-7 w-7 text-stone-400" />
+              <p className="text-sm font-medium text-[#1C1917]">
+                Your workout library is empty
+              </p>
+              <p className="mt-1 text-xs text-[#78716C]">
+                Paste a Reel URL or upload a workout screenshot above to extract your first routine.
+              </p>
+            </div>
+          ) : (
+            filteredWorkouts.map((workout) => {
+              const completedCount = workout.exercises.filter(
+                (ex) => ex.completed
+              ).length;
+
+              return (
+                <div key={workout.id} className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-2xl font-bold tracking-tight text-[#1C1917]">
+                        {workout.title}
+                      </h2>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-[#78716C]">
+                        <span className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#1C1917]">
+                          {workout.modality}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5" />~
+                          {workout.estimated_minutes} min
+                        </span>
+                        <span>
+                          {workout.exercises.length} exercise
+                          {workout.exercises.length === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {completedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleFinishSession(workout.id)}
+                          disabled={finishingWorkoutId === workout.id}
+                          className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50 active:scale-[0.98] transition"
+                        >
+                          {finishingWorkoutId === workout.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCheck className="h-3.5 w-3.5" />
+                          )}
+                          Finish &amp; Log Session ({completedCount})
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setAddTargetWorkout(workout)}
+                        className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-medium text-[#1C1917] hover:bg-stone-50 active:scale-[0.98] transition"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Exercise
+                      </button>
+
+                      {confirmDeleteId === workout.id ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmDelete(workout.id)}
+                            disabled={deletingId === workout.id}
+                            className="rounded-xl bg-red-600 px-3 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50 active:scale-[0.98] transition"
+                          >
+                            {deletingId === workout.id
+                              ? "Deleting..."
+                              : "Confirm Delete"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            disabled={deletingId === workout.id}
+                            className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-medium text-[#78716C] hover:bg-stone-50 active:scale-[0.98] transition"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(workout.id)}
+                          className="flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium text-red-600 hover:bg-red-50 active:scale-[0.98] transition"
+                          title="Delete workout"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {workout.exercises.map((ex) => (
+                      <ExerciseCard
+                        key={ex.id}
+                        exercise={ex}
+                        availableEquipment={availableEquipment}
+                        onChangeLocal={(updated) =>
+                          updateExerciseLocal(workout.id, updated)
+                        }
+                        onCommit={(updated) =>
+                          persistExercise(workout.id, updated)
+                        }
+                        onSwap={(target) => swapExercise(workout.id, target)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </section>
+      </main>
 
       {addTargetWorkout && (
         <AddExerciseModal
@@ -559,9 +583,24 @@ export default function HomePage() {
           onClose={() => setAddTargetWorkout(null)}
           onSubmit={async (newExercise) => {
             await addExercise(addTargetWorkout.id, newExercise);
+            setToast({
+              message: `Added ${newExercise.name}.`,
+              tone: "success",
+            });
           }}
         />
       )}
-    </main>
+
+      <Toast
+        message={activeToastMessage}
+        tone={activeToastTone}
+        onDismiss={() => {
+          setToast(null);
+          clearSyncError();
+        }}
+      />
+
+      <BottomNav />
+    </div>
   );
 }

@@ -26,8 +26,8 @@ export default function manifest(): ExtendedManifest {
     start_url: "/",
     display: "standalone",
     orientation: "portrait",
-    background_color: "#09090b",
-    theme_color: "#09090b",
+    background_color: "#FAF9F6",
+    theme_color: "#FAF9F6",
     categories: ["fitness", "health", "lifestyle"],
     icons: [
       {

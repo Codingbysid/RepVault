@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -7,13 +7,13 @@ const geistSans = Geist({
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
 });
 
 export const viewport: Viewport = {
-  themeColor: "#09090b",
+  themeColor: "#FAF9F6",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     "Turn Reels, Shorts, and screenshots into structured, gear-aware workouts.",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "default",
     title: "RepVault",
   },
   formatDetection: {
@@ -45,9 +45,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} dark`}
+      className={`${geistSans.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="bg-zinc-950 text-zinc-100 antialiased selection:bg-indigo-500/30">
+      <body className="min-h-screen bg-[#FAF9F6] text-[#1C1917] antialiased selection:bg-stone-200/80">
         {children}
         <script
           dangerouslySetInnerHTML={{
