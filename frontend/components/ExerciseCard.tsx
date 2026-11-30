@@ -71,14 +71,6 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerDone, setTimerDone] = useState(false);
 
-  // Sync timer when user edits the Rest (s) input while paused
-  useEffect(() => {
-    if (!timerRunning) {
-      setTimeLeft(exercise.rest_seconds || 60);
-      setTimerDone(false);
-    }
-  }, [exercise.rest_seconds, timerRunning]);
-
   // 1-second countdown interval
   useEffect(() => {
     if (!timerRunning) return;
@@ -243,7 +235,14 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
             type="number"
             step={15}
             value={exercise.rest_seconds}
-            onChange={(e) => onUpdate({ ...exercise, rest_seconds: Number(e.target.value) })}
+            onChange={(e) => {
+              const nextRest = Number(e.target.value);
+              onUpdate({ ...exercise, rest_seconds: nextRest });
+              if (!timerRunning) {
+                setTimeLeft(nextRest || 60);
+                setTimerDone(false);
+              }
+            }}
             className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
           />
         </label>
@@ -378,7 +377,10 @@ export default function ExerciseCard({ exercise, availableEquipment, onUpdate, o
               )}
             </div>
             <button
-              onClick={() => setEditingYt(true)}
+              onClick={() => {
+                setYtInput(exercise.youtube_url || "");
+                setEditingYt(true);
+              }}
               className="flex items-center gap-1 text-zinc-500 hover:text-zinc-300"
             >
               <Edit3 className="h-3.5 w-3.5" />

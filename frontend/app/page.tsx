@@ -100,8 +100,8 @@ export default function HomePage() {
     }
 
     if (importUrl) {
-      setUrlInput(importUrl);
       (async () => {
+        setUrlInput(importUrl);
         setLoading(true);
         try {
           const res = await fetch(`${API_BASE}/api/extract/url`, {

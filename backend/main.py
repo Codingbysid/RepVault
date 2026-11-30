@@ -1,5 +1,4 @@
 import os
-import json
 import urllib.parse
 import tempfile
 from typing import List, Optional
@@ -15,9 +14,15 @@ load_dotenv()
 
 app = FastAPI(title="RepVault API")
 
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -100,20 +105,27 @@ async def extract_from_url(req: ExtractUrlRequest):
                 title = info.get("title", "")
                 video_path = ydl.prepare_filename(info)
 
-            uploaded_file = client.files.upload(file=video_path)
+            uploaded_file = None
+            try:
+                uploaded_file = client.files.upload(file=video_path)
 
-            response = client.models.generate_content(
-                model=MODEL_ID,
-                contents=[
-                    uploaded_file,
-                    f"Source Title: {title}\nCaption/Description: {description}\n\n{EXTRACTION_PROMPT}"
-                ],
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=ExtractedWorkout,
-                ),
-            )
-            client.files.delete(name=uploaded_file.name)
+                response = client.models.generate_content(
+                    model=MODEL_ID,
+                    contents=[
+                        uploaded_file,
+                        f"Source Title: {title}\nCaption/Description: {description}\n\n{EXTRACTION_PROMPT}"
+                    ],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=ExtractedWorkout,
+                    ),
+                )
+            finally:
+                if uploaded_file is not None:
+                    try:
+                        client.files.delete(name=uploaded_file.name)
+                    except Exception:
+                        pass
 
             parsed = ExtractedWorkout.model_validate_json(response.text)
             return ensure_youtube_links(parsed)

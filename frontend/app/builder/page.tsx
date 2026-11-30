@@ -170,26 +170,33 @@ export default function RoutineBuilderPage() {
     );
   };
 
+  const requestExerciseSwap = async (
+    target: DraftExercise
+  ): Promise<Omit<Exercise, "id">> => {
+    const { draftId: _draftId, ...exercisePayload } = target;
+    void _draftId;
+    const res = await fetch(`${API_BASE}/api/swap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        exercise: exercisePayload,
+        available_equipment: availableEquipment,
+      }),
+    });
+
+    if (!res.ok) throw new Error(`Swap failed for ${target.name}`);
+    return res.json();
+  };
+
   const handleSwapDraftExercise = async (target: DraftExercise) => {
     setSwappingId(target.draftId);
     try {
-      const { draftId, ...exercisePayload } = target;
-      const res = await fetch(`${API_BASE}/api/swap`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          exercise: exercisePayload,
-          available_equipment: availableEquipment,
-        }),
-      });
-
-      if (!res.ok) throw new Error("Swap request failed");
-      const swapped: Omit<Exercise, "id"> = await res.json();
+      const swapped = await requestExerciseSwap(target);
 
       setSwapHistory((history) => [...history, draftExercises]);
       setDraftExercises((prev) =>
         prev.map((ex) =>
-          ex.draftId === draftId ? { ...swapped, draftId } : ex
+          ex.draftId === target.draftId ? { ...swapped, draftId: target.draftId } : ex
         )
       );
     } catch (err) {
@@ -206,19 +213,8 @@ export default function RoutineBuilderPage() {
     try {
       const results = await Promise.allSettled(
         missingGearDrafts.map(async (target) => {
-          const { draftId, ...exercisePayload } = target;
-          const res = await fetch(`${API_BASE}/api/swap`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              exercise: exercisePayload,
-              available_equipment: availableEquipment,
-            }),
-          });
-
-          if (!res.ok) throw new Error(`Swap failed for ${target.name}`);
-          const swapped: Omit<Exercise, "id"> = await res.json();
-          return { draftId, swapped };
+          const swapped = await requestExerciseSwap(target);
+          return { draftId: target.draftId, swapped };
         })
       );
 
