@@ -3,21 +3,23 @@
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
 import { ALL_MODALITIES } from "@/types/workout";
+import { computeStreakDays, computeDailyCounts } from "@/lib/stats";
 import TopNav from "@/components/TopNav";
 import BottomNav from "@/components/BottomNav";
 import Toast, { ToastTone } from "@/components/Toast";
 import {
-  History,
+  Activity,
+  Flame,
+  Clock,
   Search,
   Trash2,
   Dumbbell,
-  Zap,
-  Clock,
   Download,
 } from "lucide-react";
 
 interface RawWorkoutJoin {
   title: string | null;
+  estimated_minutes: number | null;
 }
 
 interface RawExerciseJoin {
@@ -48,7 +50,10 @@ interface LogEntry {
   modality: string;
   movement_pattern: string;
   workout_title: string;
+  workout_minutes: number | null;
 }
+
+type DateRangeOption = "7" | "30" | "90" | "all";
 
 function formatDateHeading(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, {
@@ -59,8 +64,19 @@ function formatDateHeading(iso: string): string {
   });
 }
 
-function formatShortDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
+function formatRelativeDay(iso: string): string {
+  const target = new Date(iso);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const targetDay = new Date(target);
+  targetDay.setHours(0, 0, 0, 0);
+
+  const diffDays = Math.round(
+    (today.getTime() - targetDay.getTime()) / (1000 * 60 * 60 * 24)
+  );
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return target.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
   });
@@ -79,6 +95,7 @@ export default function WorkoutHistoryPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [modalityFilter, setModalityFilter] = useState("All");
+  const [dateRange, setDateRange] = useState<DateRangeOption>("30");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [toast, setToast] = useState<{
     message: string;
@@ -118,14 +135,15 @@ export default function WorkoutHistoryPage() {
             modality,
             movement_pattern,
             workouts (
-              title
+              title,
+              estimated_minutes
             )
           )
         `
         )
         .eq("user_id", user.id)
         .order("completed_at", { ascending: false })
-        .limit(200);
+        .limit(300);
 
       if (!mounted) return;
 
@@ -157,6 +175,7 @@ export default function WorkoutHistoryPage() {
               modality: ex?.modality || "General",
               movement_pattern: ex?.movement_pattern || "",
               workout_title: workout?.title || "Standalone Exercise",
+              workout_minutes: workout?.estimated_minutes ?? null,
             };
           }
         );
@@ -172,9 +191,18 @@ export default function WorkoutHistoryPage() {
     };
   }, []);
 
+  const rangeLogs = useMemo(() => {
+    if (dateRange === "all" || logs.length === 0) return logs;
+    const days = Number(dateRange);
+    const cutoff = new Date();
+    cutoff.setHours(0, 0, 0, 0);
+    cutoff.setDate(cutoff.getDate() - (days - 1));
+    return logs.filter((l) => new Date(l.completed_at) >= cutoff);
+  }, [logs, dateRange]);
+
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return logs.filter((log) => {
+    return rangeLogs.filter((log) => {
       const matchesModality =
         modalityFilter === "All" || log.modality === modalityFilter;
       const matchesQuery =
@@ -184,7 +212,7 @@ export default function WorkoutHistoryPage() {
         log.movement_pattern.toLowerCase().includes(q);
       return matchesModality && matchesQuery;
     });
-  }, [logs, search, modalityFilter]);
+  }, [rangeLogs, search, modalityFilter]);
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<string, LogEntry[]>();
@@ -197,9 +225,24 @@ export default function WorkoutHistoryPage() {
     return Array.from(groups.entries());
   }, [filteredLogs]);
 
-  const uniqueDays = useMemo(() => {
-    return new Set(logs.map((l) => formatDateHeading(l.completed_at))).size;
-  }, [logs]);
+  const activeDaysInRange = useMemo(() => {
+    return new Set(rangeLogs.map((l) => formatDateHeading(l.completed_at))).size;
+  }, [rangeLogs]);
+
+  const streakDays = useMemo(
+    () => computeStreakDays(logs.map((l) => l.completed_at)),
+    [logs]
+  );
+
+  const exerciseSparkline = useMemo(
+    () => computeDailyCounts(rangeLogs.map((l) => l.completed_at), 10),
+    [rangeLogs]
+  );
+
+  const activeSparkline = useMemo(
+    () => computeDailyCounts(logs.map((l) => l.completed_at), 14),
+    [logs]
+  );
 
   const handleDeleteLog = async (logId: string) => {
     if (!userId) return;
@@ -251,9 +294,7 @@ export default function WorkoutHistoryPage() {
 
     const csv = [header, ...rows]
       .map((cols) =>
-        cols
-          .map((val) => `"${String(val).replaceAll('"', '""')}"`)
-          .join(",")
+        cols.map((val) => `"${String(val).replaceAll('"', '""')}"`).join(",")
       )
       .join("\n");
 
@@ -266,34 +307,56 @@ export default function WorkoutHistoryPage() {
     URL.revokeObjectURL(url);
   };
 
+  const maxExerciseBar = Math.max(1, ...exerciseSparkline);
+  const maxActiveBar = Math.max(1, ...activeSparkline);
+  const latestLog = logs[0] ?? null;
+
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#1C1917]">
       <TopNav />
 
-      <main className="mx-auto max-w-5xl px-4 sm:px-6 pt-7 pb-24 md:pb-12">
-        {/* Heading */}
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+      <main className="mx-auto max-w-6xl px-4 sm:px-6 pt-8 pb-24 md:pb-12">
+        {/* Hero Heading */}
+        <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
-              <History className="h-3 w-3" />
-              Training Log
+            <p className="inline-flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-widest text-[#78716C]">
+              <span className="h-px w-4 bg-stone-400" />
+              Every Rep Counts
             </p>
-            <h1 className="mt-1 text-3xl font-bold tracking-tight text-[#1C1917]">
-              Workout history.
+            <h1 className="mt-1.5 text-3xl sm:text-4xl font-bold tracking-tight text-[#1C1917]">
+              Your training <span className="text-[#78716C]">story.</span>
             </h1>
             <p className="mt-1 text-sm text-[#78716C]">
-              A clear record of every set, rep, and win—so your next session always starts ahead.
+              The work you put in, one session at a time.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-medium text-[#1C1917] hover:bg-stone-50 active:scale-[0.98] transition"
-          >
-            <Download className="h-3.5 w-3.5 text-[#78716C]" />
-            Export log
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="relative flex items-center">
+              <Clock className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#78716C]" />
+              <select
+                value={dateRange}
+                onChange={(e) => setDateRange(e.target.value as DateRangeOption)}
+                aria-label="Date range"
+                className="rounded-xl border border-stone-200 bg-white py-2 pl-8 pr-3 text-xs font-medium text-[#1C1917] shadow-2xs focus:border-[#1C1917] focus:outline-none"
+              >
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+                <option value="all">All time</option>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-medium text-[#78716C] hover:text-[#1C1917] shadow-2xs active:scale-[0.98] transition"
+              title="Export CSV"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Export</span>
+            </button>
+          </div>
         </div>
 
         {!userId && !loading && (
@@ -304,87 +367,202 @@ export default function WorkoutHistoryPage() {
 
         {/* Summary KPI Cards */}
         {loading ? (
-          <section className="mb-6 grid grid-cols-2 sm:grid-cols-3 gap-4">
+          <section className="mb-9 grid grid-cols-1 md:grid-cols-3 gap-4">
             {[0, 1, 2].map((idx) => (
               <div
                 key={idx}
-                className="h-28 animate-pulse rounded-2xl border border-stone-200 bg-white p-5"
+                className="h-36 animate-pulse rounded-2xl border border-stone-200 bg-white p-5"
               />
             ))}
           </section>
         ) : (
-          <section className="mb-6 grid grid-cols-2 sm:grid-cols-3 gap-4">
-            <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
-              <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
-                <span>Logged Exercises</span>
-                <Dumbbell className="h-4 w-4 text-stone-400" />
+          <section className="mb-9 grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* KPI 1: Logged Exercises */}
+            <div className="flex flex-col justify-between rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+                  Logged Exercises
+                </span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-200 bg-[#FAF9F6] text-[#78716C]">
+                  <Activity className="h-3.5 w-3.5" />
+                </span>
               </div>
-              <p className="mt-3 font-mono text-3xl font-bold tabular-nums text-[#1C1917]">
-                {logs.length}
-              </p>
+
+              <div className="mt-4 flex items-end justify-between gap-3">
+                <div>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="font-mono text-3xl font-bold tabular-nums text-[#1C1917]">
+                      {rangeLogs.length}
+                    </span>
+                    <span className="text-xs text-[#78716C]">moves</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#78716C]">
+                    {dateRange === "all"
+                      ? "All logged sessions"
+                      : `In the last ${dateRange} days`}
+                  </p>
+                </div>
+
+                {/* 10-bar stone sparkline */}
+                <div className="flex items-end gap-1 h-7" aria-hidden="true">
+                  {exerciseSparkline.map((count, i) => {
+                    const pct =
+                      count === 0
+                        ? 18
+                        : Math.max(28, Math.round((count / maxExerciseBar) * 100));
+                    return (
+                      <span
+                        key={i}
+                        className={`w-1.5 rounded-t-xs ${
+                          count > 0 ? "bg-[#1C1917]" : "bg-stone-200"
+                        }`}
+                        style={{ height: `${pct}%` }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
-            <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
-              <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
-                <span>Active Days</span>
-                <Zap className="h-4 w-4 text-stone-400" />
+            {/* KPI 2: Active Days */}
+            <div className="flex flex-col justify-between rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+                  Active Days
+                </span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-200 bg-[#ECFDF5] text-[#047857]">
+                  <Flame className="h-3.5 w-3.5" />
+                </span>
               </div>
-              <p className="mt-3 font-mono text-3xl font-bold tabular-nums text-[#1C1917]">
-                {uniqueDays}
-              </p>
+
+              <div className="mt-4 flex items-end justify-between gap-3">
+                <div>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="font-mono text-3xl font-bold tabular-nums text-[#1C1917]">
+                      {activeDaysInRange}
+                    </span>
+                    <span className="text-xs text-[#78716C]">days</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#78716C]">
+                    Current ·{" "}
+                    <span className="font-medium text-[#047857]">
+                      {streakDays} day streak
+                    </span>
+                  </p>
+                </div>
+
+                {/* 14-bar emerald sparkline */}
+                <div className="flex items-end gap-0.5 h-7" aria-hidden="true">
+                  {activeSparkline.map((count, i) => {
+                    const pct =
+                      count === 0
+                        ? 18
+                        : Math.max(30, Math.round((count / maxActiveBar) * 100));
+                    return (
+                      <span
+                        key={i}
+                        className={`w-1.5 rounded-t-xs ${
+                          count > 0 ? "bg-emerald-500" : "bg-emerald-100"
+                        }`}
+                        style={{ height: `${pct}%` }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
-            <div className="col-span-2 sm:col-span-1 rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
-              <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
-                <span>Last Session</span>
-                <Clock className="h-4 w-4 text-stone-400" />
+            {/* KPI 3: Last Session */}
+            <div className="flex flex-col justify-between rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+                  Last Session
+                </span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-200 bg-[#FFFBEB] text-[#92400E]">
+                  <Clock className="h-3.5 w-3.5" />
+                </span>
               </div>
-              <p className="mt-3 text-2xl font-bold tracking-tight text-[#1C1917] truncate">
-                {logs[0] ? formatShortDate(logs[0].completed_at) : "—"}
-              </p>
-              {logs[0] && (
-                <p className="mt-1 text-xs text-[#78716C]">
-                  {formatTime(logs[0].completed_at)}
-                </p>
-              )}
+
+              <div className="mt-4 flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-2xl font-bold tracking-tight text-[#1C1917]">
+                      {latestLog ? formatRelativeDay(latestLog.completed_at) : "—"}
+                    </span>
+                    {latestLog && (
+                      <span className="font-mono text-xs text-[#78716C]">
+                        {formatTime(latestLog.completed_at)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 truncate text-[11px] text-[#78716C]">
+                    {latestLog
+                      ? `${latestLog.workout_title}${
+                          latestLog.workout_minutes
+                            ? ` · ${latestLog.workout_minutes} min`
+                            : ""
+                        }`
+                      : "No sessions logged yet"}
+                  </p>
+                </div>
+
+                <div className="h-1 w-14 shrink-0 rounded-full bg-stone-200 overflow-hidden">
+                  <div
+                    className="h-full bg-[#1C1917]"
+                    style={{ width: latestLog ? "65%" : "0%" }}
+                  />
+                </div>
+              </div>
             </div>
           </section>
         )}
 
-        {/* Search & Modality Bar */}
-        <div className="mb-7 flex flex-col sm:flex-row gap-3 rounded-2xl border border-stone-200 bg-white p-3 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
-          <div className="relative flex-1">
-            <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-[#78716C]" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter by exercise, workout, or movement..."
-              className="w-full rounded-xl border border-stone-200 bg-[#FAF9F6] py-2 pl-10 pr-4 text-sm text-[#1C1917] placeholder:text-stone-400 focus:border-[#1C1917] focus:bg-white focus:outline-none"
-            />
+        {/* Session Log Section Header + Inline Search/Filter */}
+        <div className="mb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[#78716C]">
+              The Long Game
+            </p>
+            <h2 className="mt-0.5 text-lg font-bold tracking-tight text-[#1C1917]">
+              Session log
+            </h2>
           </div>
 
-          <select
-            value={modalityFilter}
-            onChange={(e) => setModalityFilter(e.target.value)}
-            className="rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#1C1917] focus:border-[#1C1917] focus:bg-white focus:outline-none"
-          >
-            <option value="All">All modalities</option>
-            {ALL_MODALITIES.filter((m) => m !== "All").map((mod) => (
-              <option key={mod} value={mod}>
-                {mod}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#78716C]" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter by exercise, workout..."
+                className="w-full rounded-xl border border-stone-200 bg-white py-2 pl-8 pr-3 text-xs text-[#1C1917] placeholder:text-stone-400 shadow-2xs focus:border-[#1C1917] focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={modalityFilter}
+              onChange={(e) => setModalityFilter(e.target.value)}
+              aria-label="Filter by modality"
+              className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-medium text-[#1C1917] shadow-2xs focus:border-[#1C1917] focus:outline-none"
+            >
+              <option value="All">All modalities</option>
+              {ALL_MODALITIES.filter((m) => m !== "All").map((mod) => (
+                <option key={mod} value={mod}>
+                  {mod}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Grouped History Timeline */}
         {loading ? (
-          <div className="space-y-3">
-            {[0, 1, 2].map((idx) => (
+          <div className="space-y-4">
+            {[0, 1].map((idx) => (
               <div
                 key={idx}
-                className="h-24 animate-pulse rounded-2xl border border-stone-200 bg-white"
+                className="h-40 animate-pulse rounded-2xl border border-stone-200 bg-white"
               />
             ))}
           </div>
@@ -394,36 +572,49 @@ export default function WorkoutHistoryPage() {
             No logged exercises found. Finish a workout session to log it here.
           </div>
         ) : (
-          <div className="space-y-8">
+          <div className="space-y-4">
             {groupedByDate.map(([dateLabel, entries]) => (
-              <section key={dateLabel} className="space-y-3">
-                <div className="flex items-center gap-3">
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
-                    {dateLabel}
-                  </span>
-                  <span className="h-px flex-1 bg-stone-200" />
-                  <span className="font-mono text-[11px] text-[#78716C]">
-                    {entries.length} {entries.length === 1 ? "entry" : "entries"}
+              <section
+                key={dateLabel}
+                className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
+              >
+                {/* Date Group Header Strip */}
+                <div className="flex items-center justify-between border-b border-stone-100 bg-[#FAF9F6]/70 px-5 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#78716C]" />
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#78716C]">
+                      {dateLabel}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-[#78716C]">
+                    {String(entries.length).padStart(2, "0")}{" "}
+                    {entries.length === 1 ? "log" : "logs"}
                   </span>
                 </div>
 
-                <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_1px_2px_rgba(28,25,23,0.04)] divide-y divide-stone-100">
+                {/* Rows */}
+                <div className="divide-y divide-stone-100">
                   {entries.map((entry) => (
                     <div
                       key={entry.id}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 sm:px-5"
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="truncate text-base font-semibold text-[#1C1917]">
+                          <h3 className="truncate text-sm font-semibold text-[#1C1917]">
                             {entry.exercise_name}
                           </h3>
-                          <span className="shrink-0 rounded-md border border-stone-200 bg-[#FAF9F6] px-2 py-0.5 text-[11px] font-medium text-[#78716C]">
+                          <span className="shrink-0 rounded-md border border-stone-200 bg-[#FAF9F6] px-2 py-0.5 text-[10px] font-medium text-[#78716C]">
                             {entry.modality}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-xs text-[#78716C]">
-                          {entry.workout_title} · {formatTime(entry.completed_at)}
+                        <p className="mt-1 flex items-center gap-1.5 text-xs text-[#78716C]">
+                          <span className="inline-flex h-2.5 w-2.5 items-center justify-center rounded-full border border-stone-300">
+                            <span className="h-1 w-1 rounded-full bg-[#78716C]" />
+                          </span>
+                          <span className="truncate">
+                            {entry.workout_title} · {formatTime(entry.completed_at)}
+                          </span>
                         </p>
                         {entry.notes && (
                           <p className="mt-1.5 text-xs text-[#78716C] italic">
@@ -432,44 +623,29 @@ export default function WorkoutHistoryPage() {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between sm:justify-end gap-3">
-                        <div className="flex items-center gap-2">
-                          <div className="min-w-[54px] rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-1.5 text-center">
-                            <p className="text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">
-                              Sets
-                            </p>
-                            <p className="font-mono text-xs font-bold tabular-nums text-[#1C1917]">
-                              {entry.logged_sets ?? "—"}
-                            </p>
-                          </div>
+                      <div className="flex items-center justify-between sm:justify-end gap-2">
+                        <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums">
+                          <span className="rounded-lg border border-stone-200 bg-[#FAF9F6] px-2.5 py-1.5 font-medium text-[#1C1917]">
+                            {entry.logged_sets ?? "—"} sets
+                          </span>
 
-                          <div className="min-w-[54px] rounded-xl border border-stone-200 bg-[#FAF9F6] px-3 py-1.5 text-center">
-                            <p className="text-[9px] font-semibold uppercase tracking-wider text-[#78716C]">
-                              Reps
-                            </p>
-                            <p className="font-mono text-xs font-bold tabular-nums text-[#1C1917]">
-                              {entry.logged_reps || "—"}
-                            </p>
-                          </div>
+                          <span className="rounded-lg border border-stone-200 bg-[#FAF9F6] px-2.5 py-1.5 font-medium text-[#1C1917]">
+                            {entry.logged_reps || "—"} reps
+                          </span>
 
-                          <div className="min-w-[64px] rounded-xl border border-emerald-200 bg-[#ECFDF5] px-3 py-1.5 text-center">
-                            <p className="text-[9px] font-semibold uppercase tracking-wider text-[#047857]">
-                              Weight
-                            </p>
-                            <p className="font-mono text-xs font-bold tabular-nums text-[#047857]">
-                              {entry.logged_weight || "BW"}
-                            </p>
-                          </div>
+                          <span className="rounded-lg border border-emerald-200 bg-[#ECFDF5] px-2.5 py-1.5 font-semibold text-[#047857]">
+                            {entry.logged_weight || "BW"}
+                          </span>
                         </div>
 
                         <button
                           type="button"
                           onClick={() => handleDeleteLog(entry.id)}
                           disabled={deletingId === entry.id}
-                          className="rounded-lg p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40 transition"
+                          className="rounded-lg border border-stone-200 bg-white p-1.5 text-stone-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-40 active:scale-[0.98] transition"
                           title="Delete log"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </div>

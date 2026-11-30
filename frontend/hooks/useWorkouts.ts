@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/lib/supabase";
 import { fetchUserEquipment } from "@/lib/equipment";
 import { insertWorkoutWithExercises, NewWorkoutInput } from "@/lib/workouts-db";
+import { computeStreakDays } from "@/lib/stats";
 import { Exercise, ExerciseLastLog, Workout } from "@/types/workout";
 
 const DEFAULT_ACTIVE_EQUIPMENT = ["Bodyweight"];
@@ -61,6 +62,7 @@ export function useWorkouts() {
   const [loadingData, setLoadingData] = useState(true);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [pendingGuestWorkouts, setPendingGuestWorkouts] = useState<Workout[]>([]);
+  const [streakDays, setStreakDays] = useState(0);
 
   const workoutsRef = useRef<Workout[]>(workouts);
   useEffect(() => {
@@ -121,8 +123,10 @@ export function useWorkouts() {
         }
 
         const latestLogByExercise = new Map<string, ExerciseLastLog>();
+        const logDates: string[] = [];
         if (!logsRes.error && logsRes.data) {
           for (const row of logsRes.data) {
+            logDates.push(row.completed_at);
             if (!latestLogByExercise.has(row.exercise_id)) {
               latestLogByExercise.set(row.exercise_id, {
                 logged_sets: row.logged_sets,
@@ -133,6 +137,7 @@ export function useWorkouts() {
             }
           }
         }
+        setStreakDays(computeStreakDays(logDates));
 
         const formatted: Workout[] = (workoutsRes.data || []).map((w) => ({
           id: w.id,
@@ -434,6 +439,7 @@ export function useWorkouts() {
         return next;
       });
 
+      setStreakDays((prev) => Math.max(prev, 1));
       return completedExercises.length;
     },
     [userId]
@@ -572,6 +578,7 @@ export function useWorkouts() {
     syncError,
     clearSyncError,
     pendingGuestWorkouts,
+    streakDays,
     syncGuestWorkouts,
     discardGuestWorkouts,
     saveWorkout,

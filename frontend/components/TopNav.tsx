@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Dumbbell } from "lucide-react";
+import { Dumbbell, SlidersHorizontal, History } from "lucide-react";
 import AuthButton from "@/components/AuthButton";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Library" },
-  { href: "/builder", label: "Routine Builder" },
-  { href: "/history", label: "History" },
+  { href: "/", label: "Library", icon: null },
+  { href: "/builder", label: "Routine Builder", icon: SlidersHorizontal },
+  { href: "/history", label: "History", icon: History },
 ];
 
 export default function TopNav() {
@@ -24,33 +24,31 @@ export default function TopNav() {
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1C1917] text-white shadow-xs">
             <Dumbbell className="h-4 w-4" />
           </span>
-          <span className="text-lg font-bold tracking-tight">RepVault</span>
+          <span className="text-lg font-bold tracking-tight lowercase">
+            repvault.
+          </span>
         </Link>
 
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-7 h-full"
+          className="hidden md:flex items-center gap-2"
         >
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const active =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
+              href === "/" ? pathname === "/" : pathname.startsWith(href);
 
             return (
               <Link
-                key={item.href}
-                href={item.href}
-                className={`relative flex h-full items-center text-sm font-medium transition-colors ${
+                key={href}
+                href={href}
+                className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition ${
                   active
-                    ? "text-[#1C1917]"
-                    : "text-[#78716C] hover:text-[#1C1917]"
+                    ? "border border-stone-200/90 bg-stone-100/90 text-[#1C1917]"
+                    : "border border-transparent text-[#78716C] hover:text-[#1C1917]"
                 }`}
               >
-                {item.label}
-                {active && (
-                  <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[#1C1917]" />
-                )}
+                {Icon && <Icon className="h-3.5 w-3.5" />}
+                {label}
               </Link>
             );
           })}

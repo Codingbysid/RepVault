@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import {
   Exercise,
   Workout,
@@ -24,12 +24,27 @@ import {
   CloudUpload,
   Clock,
   Dumbbell,
+  Flame,
 } from "lucide-react";
+
+const emptySubscribe = () => () => {};
+const getClientTodayLabel = () =>
+  new Date().toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+const getServerTodayLabel = () => "";
 
 export default function HomePage() {
   const [urlInput, setUrlInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [selectedModality, setSelectedModality] = useState("All");
+  const todayLabel = useSyncExternalStore(
+    emptySubscribe,
+    getClientTodayLabel,
+    getServerTodayLabel
+  );
   const [toast, setToast] = useState<{
     message: string;
     tone: ToastTone;
@@ -47,6 +62,7 @@ export default function HomePage() {
     syncError,
     clearSyncError,
     pendingGuestWorkouts,
+    streakDays,
     syncGuestWorkouts,
     discardGuestWorkouts,
     saveWorkout,
@@ -307,7 +323,39 @@ export default function HomePage() {
     <div className="min-h-screen bg-[#FAF9F6] text-[#1C1917]">
       <TopNav />
 
-      <main className="mx-auto max-w-6xl px-4 sm:px-6 pt-6 pb-24 md:pb-12">
+      <main className="mx-auto max-w-6xl px-4 sm:px-6 pt-7 pb-24 md:pb-12">
+        {/* Editorial Hero Header */}
+        <section className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="inline-flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-widest text-[#78716C]">
+              <span className="h-px w-4 bg-stone-400" />
+              Your Training, Decoded
+            </p>
+            <h1 className="mt-1.5 text-3xl sm:text-4xl font-bold tracking-tight text-[#1C1917]">
+              Train with <span className="text-[#78716C]">intention.</span>
+            </h1>
+            <p className="mt-1 text-sm text-[#78716C]">
+              Your movement library, built around the way you train.
+            </p>
+          </div>
+
+          <div className="flex flex-col items-end gap-1.5">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-medium text-[#1C1917] shadow-2xs">
+              <Flame className="h-3.5 w-3.5 text-amber-600" />
+              <span>
+                {streakDays > 0
+                  ? `${streakDays} day streak`
+                  : "Start your streak"}
+              </span>
+            </div>
+            {todayLabel && (
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[#78716C]">
+                {todayLabel}
+              </span>
+            )}
+          </div>
+        </section>
+
         {/* Sign-in & Guest Sync Banners */}
         {!loadingData && !userId && (
           <div className="mb-5 rounded-2xl border border-stone-200 bg-white px-4 py-3 text-xs text-[#78716C] shadow-[0_1px_2px_rgba(28,25,23,0.03)]">
