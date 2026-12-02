@@ -1,6 +1,14 @@
 const SHARE_CACHE = "repvault-share-target";
 const SHARED_IMAGE_KEY = "/shared-screenshot";
 
+self.addEventListener("install", () => {
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 function extractFirstUrl(...candidates) {
   const urlRegex = /https?:\/\/[^\s]+/i;
   for (const value of candidates) {

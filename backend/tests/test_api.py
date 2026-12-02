@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -248,6 +249,109 @@ class RepVaultApiTests(unittest.TestCase):
             r3 = self.client.post("/api/swap", json=payload, headers=headers)
             self.assertEqual(r3.status_code, 429)
             self.assertIn("Retry-After", r3.headers)
+
+
+    @patch("main._verify_token_with_supabase", return_value="user-coach")
+    def test_chat_requires_auth(self, _mock_verify):
+        res = self.client.post("/api/chat", data={"message": "What should I train?"})
+        self.assertEqual(res.status_code, 401)
+
+    @patch("main._verify_token_with_supabase", return_value="user-coach")
+    @patch("main._coach_with_gemini_sync")
+    def test_chat_rejects_bad_json_and_bad_images(self, _mock_coach, _mock_verify):
+        headers = {"Authorization": "Bearer valid-jwt"}
+        bad_json = self.client.post(
+            "/api/chat",
+            data={"message": "Plan today", "history_json": "{", "user_context_json": "{}"},
+            headers=headers,
+        )
+        self.assertEqual(bad_json.status_code, 400)
+
+        bad_image = self.client.post(
+            "/api/chat",
+            data={"message": "Read this", "history_json": "[]", "user_context_json": "{}"},
+            files=[("files", ("notes.txt", b"not an image", "image/png"))],
+            headers=headers,
+        )
+        self.assertEqual(bad_image.status_code, 400)
+        _mock_coach.assert_not_called()
+
+    @patch("main._verify_token_with_supabase", return_value="user-coach")
+    @patch(
+        "main.resolve_youtube_tutorial",
+        return_value="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    )
+    @patch("main._coach_with_gemini_sync")
+    def test_chat_returns_reply_and_resolves_proposed_workout(
+        self, mock_coach, _mock_yt, _mock_verify
+    ):
+        mock_coach.return_value = main.ChatCoachResponse(
+            reply="Here is a dumbbell session from your library.",
+            proposed_workout=main.ExtractedWorkout(
+                title="Dumbbell Upper",
+                modality="Strength & Hypertrophy",
+                estimated_minutes=45,
+                exercises=[
+                    main.ExerciseItem(
+                        name="Dumbbell Bench Press",
+                        modality="Strength & Hypertrophy",
+                        movement_pattern="Horizontal Push",
+                        equipment_required=["Dumbbells", "Bench"],
+                        sets=4,
+                        reps="8-10",
+                        rest_seconds=90,
+                        form_cues=["Control the eccentric"],
+                    )
+                ],
+            ),
+        )
+        png = b"\x89PNG\r\n\x1a\n" + b"fakepng"
+        res = self.client.post(
+            "/api/chat",
+            data={
+                "message": "Build a workout from my saved exercises",
+                "history_json": json.dumps(
+                    [{"role": "user", "content": "I have 40 minutes"}]
+                ),
+                "user_context_json": json.dumps(
+                    {"available_equipment": ["Dumbbells", "Bench"]}
+                ),
+            },
+            files=[("files", ("board.png", png, "image/png"))],
+            headers={"Authorization": "Bearer valid-jwt"},
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertIn("dumbbell", body["reply"].lower())
+        self.assertEqual(body["proposed_workout"]["title"], "Dumbbell Upper")
+        self.assertEqual(
+            body["proposed_workout"]["exercises"][0]["youtube_url"],
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        )
+        mock_coach.assert_called_once()
+
+    @patch("main._verify_token_with_supabase", return_value="user-coach")
+    @patch("main.resolve_youtube_tutorial")
+    @patch("main._coach_with_gemini_sync")
+    def test_chat_advice_skips_youtube_lookup(
+        self, mock_coach, mock_yt, _mock_verify
+    ):
+        mock_coach.return_value = main.ChatCoachResponse(
+            reply="Train pull tomorrow. You hinged yesterday.",
+            proposed_workout=None,
+        )
+        res = self.client.post(
+            "/api/chat",
+            data={
+                "message": "What should I train today?",
+                "history_json": "[]",
+                "user_context_json": "{}",
+            },
+            headers={"Authorization": "Bearer valid-jwt"},
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertIsNone(res.json()["proposed_workout"])
+        mock_yt.assert_not_called()
 
 
 if __name__ == "__main__":

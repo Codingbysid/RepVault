@@ -2,6 +2,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import json
 import logging
 import os
 import re
@@ -16,7 +17,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 import requests
 import yt_dlp
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
 from google.genai import types
@@ -44,7 +45,13 @@ app.add_middleware(
 )
 
 MODEL_ID = "gemini-2.5-flash"
+# Coach stays on Flash. Neon is paid-only and about 4x the token price.
+CHAT_MODEL = os.getenv("CHAT_MODEL", "gemini-3.8-flash")
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_CHAT_IMAGES = 4
+MAX_CHAT_MESSAGE_CHARS = 4_000
+MAX_CHAT_HISTORY_CHARS = 40_000
+MAX_CHAT_CONTEXT_CHARS = 80_000
 MAX_VIDEO_BYTES = 50 * 1024 * 1024  # 50 MB
 ALLOWED_MEDIA_HOSTS = (
     "instagram.com",
@@ -291,6 +298,11 @@ class SwapRequest(BaseModel):
     available_equipment: List[str]
 
 
+class ChatCoachResponse(BaseModel):
+    reply: str
+    proposed_workout: Optional[ExtractedWorkout] = None
+
+
 # --- Helpers ---
 
 
@@ -393,6 +405,65 @@ def ensure_youtube_links(workout: ExtractedWorkout) -> ExtractedWorkout:
     for ex, url in zip(missing, resolved):
         ex.youtube_url = url
     return workout
+
+
+COACH_SYSTEM_PROMPT = """
+You are RepVault Coach, a concise, practical strength and conditioning coach with the user's RepVault account in front of you:
+- Their available gym equipment pantry
+- Their saved workouts and exercises
+- Their recent logged sets, weights, reps, and session notes
+
+Rules:
+1. Respect their available equipment unless they explicitly ask for something else.
+2. When they ask to build a workout from their saved exercises, prioritize exercises already in their library.
+3. When they attach screenshots, extract the exercises and adapt them to their equipment and goal.
+4. Populate proposed_workout only when they ask you to create, modify, or build a workout or plan. For general questions or advice, set proposed_workout to null.
+5. Keep reply clear, structured, and actionable.
+6. Leave youtube_url empty.
+"""
+
+
+def _parse_chat_payload(
+    history_json: str, user_context_json: str
+) -> Tuple[List[dict], dict]:
+    """Parse and bound the account context the client sends with a coach turn."""
+    if len(history_json) > MAX_CHAT_HISTORY_CHARS or len(user_context_json) > MAX_CHAT_CONTEXT_CHARS:
+        raise HTTPException(status_code=413, detail="Chat context is too large.")
+
+    try:
+        history = json.loads(history_json)
+        user_context = json.loads(user_context_json)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload.")
+
+    if not isinstance(history, list) or not isinstance(user_context, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON payload.")
+
+    trimmed: List[dict] = []
+    for item in history[-10:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if role not in ("user", "assistant") or not isinstance(content, str):
+            continue
+        trimmed.append({"role": role, "content": content[:2_000]})
+    return trimmed, user_context
+
+
+def _coach_with_gemini_sync(
+    client: genai.Client, contents: list
+) -> ChatCoachResponse:
+    # Gemini 3.x+ rejects temperature on GenerateContentConfig.
+    response = client.models.generate_content(
+        model=CHAT_MODEL,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=ChatCoachResponse,
+        ),
+    )
+    return ChatCoachResponse.model_validate_json(response.text)
 
 
 EXTRACTION_PROMPT = """
@@ -850,4 +921,61 @@ async def swap_exercise(
         raise HTTPException(
             status_code=500,
             detail="Smart swap failed. Please try again.",
+        )
+
+
+@app.post("/api/chat", response_model=ChatCoachResponse)
+async def coach_chat(
+    message: str = Form(""),
+    history_json: str = Form("[]"),
+    user_context_json: str = Form("{}"),
+    files: Optional[List[UploadFile]] = File(default=None),
+    _user_id: str = Depends(enforce_rate_limit),
+):
+    """Account-aware coach. Requires a signed-in user. Returns a reply and an optional workout."""
+    text = message.strip()
+    uploads = files or []
+    if not text and not uploads:
+        raise HTTPException(status_code=400, detail="Send a message or a screenshot.")
+    if len(text) > MAX_CHAT_MESSAGE_CHARS:
+        raise HTTPException(status_code=400, detail="Message is too long.")
+    if len(uploads) > MAX_CHAT_IMAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Attach at most {MAX_CHAT_IMAGES} screenshots.",
+        )
+
+    history, user_context = _parse_chat_payload(history_json, user_context_json)
+
+    contents: list = [
+        COACH_SYSTEM_PROMPT,
+        f"USER ACCOUNT CONTEXT:\n{json.dumps(user_context)}",
+    ]
+    if history:
+        formatted_history = "\n".join(
+            f"{item['role'].upper()}: {item['content']}" for item in history
+        )
+        contents.append(f"RECENT CONVERSATION:\n{formatted_history}")
+    contents.append(f"USER MESSAGE:\n{text or 'Build a workout plan from these screenshots.'}")
+
+    for upload in uploads:
+        raw = await upload.read(MAX_IMAGE_BYTES + 1)
+        mime_type = validate_image_upload(upload.content_type, raw)
+        contents.append(types.Part.from_bytes(data=raw, mime_type=mime_type))
+
+    client = get_gemini_client()
+    try:
+        result = await asyncio.to_thread(_coach_with_gemini_sync, client, contents)
+        if result.proposed_workout:
+            result.proposed_workout = await asyncio.to_thread(
+                ensure_youtube_links, result.proposed_workout
+            )
+        return result
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Coach chat failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Coach chat failed. Please try again.",
         )

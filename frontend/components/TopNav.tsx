@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Dumbbell, SlidersHorizontal, History } from "lucide-react";
+import { Dumbbell, SlidersHorizontal, History, Sparkles } from "lucide-react";
 import AuthButton from "@/components/AuthButton";
 
 const NAV_ITEMS = [
   { href: "/", label: "Library", icon: null },
   { href: "/builder", label: "Routine Builder", icon: SlidersHorizontal },
   { href: "/history", label: "History", icon: History },
+  { href: "/coach", label: "Coach", icon: Sparkles },
 ];
 
 export default function TopNav() {
